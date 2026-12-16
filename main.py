@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import engine
-from middleware.auth import APIKeyMiddleware
+from middleware.auth import AuthMiddleware
 from routers import incidents, reports
 from routers import management
 
@@ -63,7 +63,7 @@ app = FastAPI(
 Instrumentator().instrument(app).expose(app)
 # Register middleware — runs on every request before route handlers
 # Authentication must be registered first, then CORS
-app.add_middleware(APIKeyMiddleware)
+app.add_middleware(AuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
