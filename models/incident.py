@@ -4,10 +4,11 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from sqlalchemy import ARRAY, Integer, String, Text, ForeignKey, func, UniqueConstraint
+from sqlalchemy import ARRAY, Integer, String, Text, ForeignKey, func, UniqueConstraint, CheckConstraint, DateTime
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
+from sqlalchemy.orm import validates
 
 ORGANISATIONS_ID = "organisations.id"
 INCIDENTS_ID = "incidents.id"
@@ -73,6 +74,34 @@ class Organisation(Base):
     created_at: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default=func.now()
     )
+
+class User(Base):
+    """A Firebase-authenticated person, optionally linked to an organisation."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    firebase_uid: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    organisation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey(ORGANISATIONS_ID), nullable=True, index=True
+    )
+    role: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="member"
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("role IN ('owner', 'member')", name="ck_users_role"),
+    )
+
+    @validates("email")
+    def _lower_email(self, _key, value: str) -> str:
+        return value.strip().lower()    
 
 class APIKey(Base):
     """ORM model for the api_keys table.
