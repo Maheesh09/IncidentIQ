@@ -14,12 +14,11 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import get_db
 from models.incident import Organisation, User
 from models.management_schemas import (
     CreateOrganisationRequest,
@@ -27,10 +26,13 @@ from models.management_schemas import (
     MeResponse,
     MeUser,
 )
+from routers.deps import DbSession
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/me", tags=["me"])
+
+NO_EMAIL_RESPONSE = {400: {"description": "Sign-in method did not provide an email"}}
 
 
 async def _get_or_create_user(request: Request, db: AsyncSession) -> User:
@@ -88,20 +90,8 @@ async def _build_response(
     )
 
 
-async def _provision_tenant(organisation_id: uuid.UUID) -> None:
-    """Hook for Step 3: create the tenant's service account.
-
-    Best effort: a failure here must never undo the organisation the user
-    just created. Step 3 fills in the body; for now it does nothing.
-    """
-    return None
-
-
-@router.get("", status_code=200)
-async def get_me(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> MeResponse:
+@router.get("", status_code=200, responses=NO_EMAIL_RESPONSE)
+async def get_me(request: Request, db: DbSession) -> MeResponse:
     """Who am I? Creates the users row the first time it is called."""
     user = await _get_or_create_user(request, db)
     return await _build_response(request, db, user)
@@ -111,6 +101,7 @@ async def get_me(
     "/organisation",
     status_code=201,
     responses={
+        **NO_EMAIL_RESPONSE,
         403: {"description": "Email address is not verified"},
         409: {"description": "You already belong to an organisation"},
     },
@@ -118,7 +109,7 @@ async def get_me(
 async def create_my_organisation(
     request: Request,
     body: CreateOrganisationRequest,
-    db: AsyncSession = Depends(get_db),
+    db: DbSession,
 ) -> MeResponse:
     """Create an organisation and make the caller its owner."""
     if not request.state.email_verified:
@@ -159,9 +150,7 @@ async def create_my_organisation(
     # together, or neither does if anything above raised.
 
     logger.info(
-        f"User {user.firebase_uid} created organisation {organisation.id}"
+        "User %s created organisation %s", user.firebase_uid, organisation.id
     )
-
-    await _provision_tenant(organisation.id)
 
     return await _build_response(request, db, user)
