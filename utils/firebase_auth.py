@@ -53,21 +53,51 @@ async def _fetch_certs() -> None:
     _last_fetch = time.monotonic()
 
 
-async def _get_key(kid: str):
-    # Fast path: cache is fresh and has the kid, no lock needed.
-    if time.monotonic() < _expires_at and kid in _keys:
-        return _keys[kid]
+async def _refresh_keys(force: bool) -> None:
+    """Fetch Google's keys when the cache has expired.
+
+    force=True also refetches a fresh cache (Google may have rotated keys),
+    but at most once per MIN_FORCED_REFRESH_SECONDS.
+    """
     async with _lock:
         # Re-check inside the lock: another request may have refreshed already.
         now = time.monotonic()
         stale = now >= _expires_at
-        unknown = kid not in _keys
-        if stale or (unknown and now - _last_fetch > MIN_FORCED_REFRESH_SECONDS):
+        may_force = force and now - _last_fetch > MIN_FORCED_REFRESH_SECONDS
+        if stale or may_force:
             await _fetch_certs()
-    key = _keys.get(kid)
-    if key is None:
-        raise InvalidFirebaseToken(f"unknown kid {kid!r}")
-    return key
+
+
+def _decode_with_any_key(token: str, project_id: str) -> dict:
+    """Verify the signature against each cached Google key, then the claims.
+
+    Trying every key avoids reading the unverified token header to pick one.
+    Google publishes only a few keys at a time, so this stays cheap.
+    """
+    for key in list(_keys.values()):
+        try:
+            return jwt.decode(
+                token,
+                key,
+                algorithms=["RS256"],
+                audience=project_id,
+                issuer=f"https://securetoken.google.com/{project_id}",
+                leeway=LEEWAY_SECONDS,
+                options={"require": ["exp", "iat", "aud", "iss", "sub", "auth_time"]},
+            )
+        except jwt.InvalidSignatureError:
+            continue
+    raise InvalidFirebaseToken("signature matches no Google key")
+
+
+async def _verified_claims(token: str, project_id: str) -> dict:
+    if time.monotonic() >= _expires_at:
+        await _refresh_keys(force=False)
+    try:
+        return _decode_with_any_key(token, project_id)
+    except InvalidFirebaseToken:
+        await _refresh_keys(force=True)
+        return _decode_with_any_key(token, project_id)
 
 
 async def verify_id_token(token: str) -> FirebaseIdentity:
@@ -76,21 +106,8 @@ async def verify_id_token(token: str) -> FirebaseIdentity:
         logger.error("FIREBASE_PROJECT_ID is not set; rejecting all Firebase tokens")
         raise InvalidFirebaseToken("not configured")
     try:
-        header = jwt.get_unverified_header(token)
-        if header.get("alg") != "RS256":
-            raise InvalidFirebaseToken(f"bad alg {header.get('alg')!r}")
-        key = await _get_key(header.get("kid", ""))
-        claims = jwt.decode(
-            token,
-            key,
-            algorithms=["RS256"],
-            audience=project_id,
-            issuer=f"https://securetoken.google.com/{project_id}",
-            leeway=LEEWAY_SECONDS,
-            options={"require": ["exp", "iat", "aud", "iss", "sub", "auth_time"]},
-        )
-        now = time.time()
-        if claims["auth_time"] > now + LEEWAY_SECONDS:
+        claims = await _verified_claims(token, project_id)
+        if claims["auth_time"] > time.time() + LEEWAY_SECONDS:
             raise InvalidFirebaseToken("auth_time in the future")
         sub = claims["sub"]
         if not isinstance(sub, str) or not 0 < len(sub) <= 128:
@@ -101,11 +118,3 @@ async def verify_id_token(token: str) -> FirebaseIdentity:
     except (jwt.PyJWTError, httpx.HTTPError, ValueError) as exc:
         logger.warning("Firebase token rejected: %s", exc)
         raise InvalidFirebaseToken("invalid token") from exc
-
-    firebase = claims.get("firebase") or {}
-    return FirebaseIdentity(
-        uid=sub,
-        email=claims.get("email"),
-        email_verified=bool(claims.get("email_verified", False)),
-        sign_in_provider=firebase.get("sign_in_provider"),
-    )

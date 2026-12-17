@@ -3,25 +3,13 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-
 from config import settings
-
 from prometheus_fastapi_instrumentator import Instrumentator
-
 from fastapi import FastAPI
-
 from fastapi.middleware.cors import CORSMiddleware
-
 from database import engine
 from middleware.auth import AuthMiddleware
-from routers import incidents, reports
-from routers import management
-
-from database import engine
-from middleware.auth import AuthMiddleware
-from routers import incidents, reports
-from routers import management
-from routers import me
+from routers import incidents, reports, management, me
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +62,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET","POST"],
+    allow_methods=["GET","POST","PUT","DELETE","OPTIONS"],
     allow_headers=["Authorization","Content-Type"],
     
 )
