@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -9,8 +10,9 @@ from sqlalchemy import select
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from database import AsyncSessionLocal
-from models.incident import APIKey, Organisation
+from models.incident import APIKey, Organisation, User
 from utils.auth import hash_api_key, hash_api_key_legacy_sha256, verify_admin_secret
+from utils.firebase_auth import InvalidFirebaseToken, verify_id_token
 
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +33,59 @@ PUBLIC_PREFIXES = ()
 ADMIN_BOOTSTRAP_ROUTES = {
     ("POST", "/management/organisations")
 }
+
+API_KEY_PREFIX = "iqk_live_"
+
+
+# ---------------------------------------------------------------------------
+# Route policy: which kind of credential each part of the API accepts.
+# Evaluated top to bottom, first match wins. A path that matches nothing is
+# rejected (default deny), so a new router is closed until it is added here.
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class RoutePolicy:
+    prefix: str
+    api_key: bool        # accepts Bearer iqk_live_...
+    firebase: bool       # accepts Bearer <Firebase ID token>
+    org_required: bool   # caller must belong to an organisation
+
+
+ROUTE_POLICIES: tuple[RoutePolicy, ...] = (
+    RoutePolicy("/incidents", api_key=True, firebase=True, org_required=True),
+    RoutePolicy("/management", api_key=False, firebase=True, org_required=True),
+    RoutePolicy("/me", api_key=False, firebase=True, org_required=False),
+    # Ingest uses its own token (Step 4). Until then nothing is accepted.
+    RoutePolicy("/ingest", api_key=False, firebase=False, org_required=True),
+    # Prometheus metrics: keeps today's behaviour (any valid API key).
+    RoutePolicy("/metrics", api_key=True, firebase=False, org_required=True),
+)
+
+
+def _match_policy(path: str) -> RoutePolicy | None:
+    """Return the first policy whose prefix matches the path, or None.
+
+    Matches the prefix exactly or followed by "/", so "/me" does not
+    accidentally match "/metrics".
+    """
+    for policy in ROUTE_POLICIES:
+        if path == policy.prefix or path.startswith(policy.prefix + "/"):
+            return policy
+    return None
+
+
+def _unauthorized() -> JSONResponse:
+    """One identical 401 for every credential failure, so callers cannot
+    tell which check failed."""
+    return JSONResponse(
+        status_code=401,
+        content={
+            "detail": "Missing credentials — include Authorization: Bearer <token>"
+        },
+    )
+
+
+def _forbidden(detail: str) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": detail})
 
 # Only refresh last_used_at if the recorded value is older than this.
 # Prevents a database write on every single authenticated request while
@@ -73,68 +128,65 @@ async def _touch_last_used(db: AsyncSession, api_key: APIKey) -> None:
             f"Failed to update last_used_at for key {api_key.key_prefix}: {e}"
         )
 
-class APIKeyMiddleware(BaseHTTPMiddleware):
-    """Middleware that validates API keys on every protected request.
+class AuthMiddleware(BaseHTTPMiddleware):
+    """Authenticates every protected request with an API key or a Firebase token.
 
-    Extracts the API key from the Authorization header, validates it
-    against the database, and attaches the organisation to request state.
-    Rejects unauthenticated requests with 401 before they reach routes.
+    - ``Bearer iqk_live_...``  -> API key path (machines, unchanged logic)
+    - any other ``Bearer`` value -> Firebase ID token path (humans)
+
+    Which path is allowed depends on ROUTE_POLICIES. Both paths set
+    ``request.state.organisation_id`` the same way, so routers need no change.
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        """Process each request through API key validation.
+        path = request.url.path
 
-        Args:
-            request: The incoming HTTP request.
-            call_next: The next middleware or route handler.
-
-        Returns:
-            The response from the route handler, or a 401/403 error.
-        """
-        # Allow public routes through without authentication
-        if request.url.path in PUBLIC_ROUTES:
+        # 1. Public routes need no credentials
+        if path in PUBLIC_ROUTES or path.startswith(PUBLIC_PREFIXES):
             return await call_next(request)
 
-        if request.url.path.startswith(PUBLIC_PREFIXES):
-            return await call_next(request)
-
-        # Extract API key from Authorization header
-        auth_header = request.headers.get("Authorization", "")
-        if not auth_header.startswith("Bearer "):
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "detail": "Missing API key — include Authorization: Bearer <key>"
-                },
-            )
-
-        if (request.method, request.url.path) in ADMIN_BOOTSTRAP_ROUTES:
+        # 2. Admin bootstrap (left as is; removed in a later issue)
+        if (request.method, path) in ADMIN_BOOTSTRAP_ROUTES:
             if verify_admin_secret(request.headers.get("X-Admin-Secret")):
                 logger.info(
-                    f"Admin bootstrap request accepted for "
-                    f"{request.method} {request.url.path}"
+                    f"Admin bootstrap request accepted for {request.method} {path}"
                 )
                 return await call_next(request)
-
             logger.warning(
-                f"Rejected admin bootstrap attempt for "
-                f"{request.method} {request.url.path}"
+                f"Rejected admin bootstrap attempt for {request.method} {path}"
             )
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Administrator credentials required"},
-            )    
-
-        raw_key = auth_header.removeprefix("Bearer ").strip()
-        if not raw_key.startswith("iqk_live_"):
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "detail": "Invalid API key format — key must start with iqk_live_"
-                },
             )
 
-        # Validate key against database
+        # 3. Find the route policy (default deny)
+        policy = _match_policy(path)
+        if policy is None:
+            return _forbidden("Forbidden")
+
+        # 4. Read the bearer token
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return _unauthorized()
+        token = auth_header.removeprefix("Bearer ").strip()
+        if not token:
+            return _unauthorized()
+
+        # 5. Pick the path by token shape, then check the policy allows it
+        if token.startswith(API_KEY_PREFIX):
+            if not policy.api_key:
+                return _unauthorized()
+            return await self._auth_api_key(request, call_next, token)
+
+        if not policy.firebase:
+            return _unauthorized()
+        return await self._auth_firebase(request, call_next, token, policy)
+
+    # ------------------------------------------------------------------
+    # API key path (same logic as the old APIKeyMiddleware)
+    # ------------------------------------------------------------------
+    async def _auth_api_key(self, request: Request, call_next, raw_key: str) -> Response:
         hmac_hash = hash_api_key(raw_key)
         legacy_hash = hash_api_key_legacy_sha256(raw_key)
 
@@ -145,14 +197,14 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                 .where(
                     APIKey.key_hash.in_([hmac_hash, legacy_hash]),
                     APIKey.is_active == 1,
-                    Organisation.is_active == 1,
+                    # Organisation.is_active is no longer filtered here, so an
+                    # inactive org gets a 403 below instead of a 401.
                 )
             )
             row = result.first()
 
-            # Refresh the audit timestamp while we still have a session open.
-            # Reusing this session avoids opening a second connection.
-            if row is not None:
+            # Only upgrade the hash / touch last_used_at for an active org
+            if row is not None and row[1].is_active == 1:
                 api_key_obj = row[0]
 
                 if api_key_obj.hash_version == 1:
@@ -166,21 +218,65 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                 await _touch_last_used(db, api_key_obj)
 
         if row is None:
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Invalid or revoked API key"},
-            )
+            return _unauthorized()
 
         api_key, organisation = row
+        if organisation.is_active != 1:
+            return _forbidden("Organisation is inactive")
 
-        # Attach organisation to request state for route handlers
+        request.state.auth_type = "api_key"
         request.state.organisation_id = str(organisation.id)
         request.state.organisation_name = organisation.name
         request.state.api_key_id = str(api_key.id)
 
         logger.info(
-            f"Authenticated request from org '{organisation.name}' "
+            f"Authenticated API key for org '{organisation.name}' "
             f"to {request.method} {request.url.path}"
         )
+        return await call_next(request)
 
+    # ------------------------------------------------------------------
+    # Firebase path (new)
+    # ------------------------------------------------------------------
+    async def _auth_firebase(
+        self, request: Request, call_next, token: str, policy: RoutePolicy
+    ) -> Response:
+        try:
+            identity = await verify_id_token(token)
+        except InvalidFirebaseToken:
+            # The precise reason is already logged inside firebase_auth
+            return _unauthorized()
+
+        # One query: the user plus their organisation (if any).
+        # outerjoin keeps the user even when organisation_id is NULL.
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(
+                select(User, Organisation)
+                .outerjoin(Organisation, User.organisation_id == Organisation.id)
+                .where(User.firebase_uid == identity.uid)
+            )
+            row = result.first()
+
+        user, organisation = row if row is not None else (None, None)
+
+        if organisation is not None and organisation.is_active != 1:
+            return _forbidden("Organisation is inactive")
+
+        if policy.org_required and organisation is None:
+            return _forbidden("Create an organisation first")
+
+        request.state.auth_type = "user"
+        request.state.firebase_uid = identity.uid
+        request.state.email = identity.email
+        request.state.email_verified = identity.email_verified
+        # user is None for a first-time sign-in; the /me handler creates the row
+        request.state.user_id = str(user.id) if user else None
+        request.state.role = user.role if user else None
+        request.state.organisation_id = str(organisation.id) if organisation else None
+        request.state.organisation_name = organisation.name if organisation else None
+
+        logger.info(
+            f"Authenticated Firebase user {identity.uid} "
+            f"to {request.method} {request.url.path}"
+        )
         return await call_next(request)

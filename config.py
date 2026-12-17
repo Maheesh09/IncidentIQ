@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     default_lookback_minutes: int = 30
     max_log_size_bytes: int = 10 * 1024 * 1024  # 10MB
 
+    firebase_project_id: str | None = None
+
     # High-risk file patterns for deploy correlation
     high_risk_file_patterns: list[str] = [
         ".yaml",

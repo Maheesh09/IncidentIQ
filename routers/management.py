@@ -14,6 +14,9 @@ from utils.secret_manager import store_secret
 from database import get_db
 from models.incident import APIKey, LogSourceConfig, Organisation, WebhookConfig, NotificationConfig
 from models.management_schemas import (
+    APIKeySummary,
+    CreateAPIKeyRequest,
+    CreateAPIKeyResponse,
     LogSourceRequest,
     LogSourceResponse,
     NotificationRequest,
@@ -24,6 +27,8 @@ from models.management_schemas import (
     WebhookRequest,
     WebhookResponse,
 )
+
+from routers.deps import DbSession, OwnerId, OWNER_ONLY_RESPONSES
 from utils.auth import generate_api_key
 
 logger = logging.getLogger(__name__)
@@ -36,7 +41,6 @@ router = APIRouter(prefix="/management", tags=["management"])
 @router.post(
     "/organisations",
     status_code=201,
-    responses={409: {"description": "An organisation with this name already exists"}},
 )
 async def register_organisation(
     request: OrganisationRequest,
@@ -47,16 +51,8 @@ async def register_organisation(
     The API key is returned once and never stored in plaintext.
     The customer must save it immediately — it cannot be retrieved again.
     """
-    # Check if organisation name already exists
-    result = await db.execute(
-        select(Organisation).where(Organisation.name == request.name)
-    )
-    existing = result.scalar_one_or_none()
-    if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Organisation '{request.name}' already exists"
-        )
+    # Organisation names are not unique. A 409 on a taken name would let
+    # anyone probe which companies are customers. The id is the identity.
 
     # Create the organisation
     organisation = Organisation(
@@ -398,3 +394,83 @@ async def get_organisation_details(
         ),
         created_at=organisation.created_at,
     )    
+
+def _to_summary(api_key: APIKey) -> APIKeySummary:
+    return APIKeySummary(
+        id=str(api_key.id),
+        name=api_key.name,
+        key_prefix=api_key.key_prefix,
+        created_at=api_key.created_at,
+        last_used_at=api_key.last_used_at,
+        is_active=api_key.is_active == 1,
+    )
+
+
+@router.get("/api-keys", status_code=200)
+async def list_api_keys(request: Request, db: DbSession) -> list[APIKeySummary]:
+    """List every API key of the caller's organisation, newest first."""
+    result = await db.execute(
+        select(APIKey)
+        .where(APIKey.organisation_id == uuid.UUID(request.state.organisation_id))
+        .order_by(APIKey.created_at.desc())
+    )
+    return [_to_summary(api_key) for api_key in result.scalars()]
+
+
+@router.post("/api-keys", status_code=201, responses=OWNER_ONLY_RESPONSES)
+async def create_api_key(
+    request: Request,
+    body: CreateAPIKeyRequest,
+    db: DbSession,
+    user_id: OwnerId,
+) -> CreateAPIKeyResponse:
+    """Create an API key. The raw key is returned once and never stored."""
+    raw_key, key_hash, key_prefix = generate_api_key()
+
+    api_key = APIKey(
+        organisation_id=uuid.UUID(request.state.organisation_id),
+        name=body.name,
+        key_hash=key_hash,
+        key_prefix=key_prefix,
+        hash_version=2,
+        is_active=1,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    db.add(api_key)
+    await db.flush()
+
+    logger.info("User %s created API key record %s", user_id, api_key.id)
+
+    return CreateAPIKeyResponse(
+        **_to_summary(api_key).model_dump(),
+        api_key=raw_key,
+    )
+
+
+@router.delete(
+    "/api-keys/{key_id}",
+    status_code=204,
+    response_model=None,
+    responses={**OWNER_ONLY_RESPONSES, 404: {"description": "API key not found"}},
+)
+async def revoke_api_key(
+    request: Request,
+    key_id: uuid.UUID,
+    db: DbSession,
+    user_id: OwnerId,
+) -> None:
+    """Revoke an API key. It is rejected from the next request onwards."""
+    result = await db.execute(
+        select(APIKey).where(
+            APIKey.id == key_id,
+            APIKey.organisation_id == uuid.UUID(request.state.organisation_id),
+        )
+    )
+    api_key = result.scalar_one_or_none()
+    if api_key is None:
+        raise HTTPException(status_code=404, detail="API key not found")
+
+    api_key.is_active = 0
+    await db.flush()
+
+    logger.info("User %s revoked API key %s", user_id, api_key.key_prefix)
