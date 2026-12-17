@@ -363,4 +363,42 @@ class CreateOrganisationRequest(BaseModel):
         value = value.strip()
         if len(value) < 2:
             raise ValueError("name must be at least 2 characters")
-        return value    
+        return value
+
+
+# /management/api-keys
+class APIKeySummary(BaseModel):
+    """One API key as listed to its organisation. Never includes the hash."""
+
+    id: str
+    name: str
+    key_prefix: str
+    created_at: str
+    last_used_at: str | None
+    is_active: bool
+
+
+class CreateAPIKeyRequest(BaseModel):
+    """Request body for POST /management/api-keys."""
+
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="A label to tell keys apart, e.g. where the key is used",
+        examples=["CI pipeline"],
+    )
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class CreateAPIKeyResponse(APIKeySummary):
+    """The new key. api_key is the raw key, shown exactly once."""
+
+    api_key: str
