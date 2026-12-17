@@ -30,7 +30,6 @@ from models.management_schemas import (
 
 from routers.deps import DbSession, OwnerId, OWNER_ONLY_RESPONSES
 from utils.auth import generate_api_key
-from utils.auth import generate_api_key
 
 logger = logging.getLogger(__name__)
 
