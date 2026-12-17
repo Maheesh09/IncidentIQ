@@ -36,7 +36,6 @@ router = APIRouter(prefix="/management", tags=["management"])
 @router.post(
     "/organisations",
     status_code=201,
-    responses={409: {"description": "An organisation with this name already exists"}},
 )
 async def register_organisation(
     request: OrganisationRequest,
@@ -47,16 +46,8 @@ async def register_organisation(
     The API key is returned once and never stored in plaintext.
     The customer must save it immediately — it cannot be retrieved again.
     """
-    # Check if organisation name already exists
-    result = await db.execute(
-        select(Organisation).where(Organisation.name == request.name)
-    )
-    existing = result.scalar_one_or_none()
-    if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Organisation '{request.name}' already exists"
-        )
+    # Organisation names are not unique. A 409 on a taken name would let
+    # anyone probe which companies are customers. The id is the identity.
 
     # Create the organisation
     organisation = Organisation(

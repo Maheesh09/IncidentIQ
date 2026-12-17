@@ -17,6 +17,12 @@ from middleware.auth import AuthMiddleware
 from routers import incidents, reports
 from routers import management
 
+from database import engine
+from middleware.auth import AuthMiddleware
+from routers import incidents, reports
+from routers import management
+from routers import me
+
 logger = logging.getLogger(__name__)
 
 
@@ -75,6 +81,7 @@ app.add_middleware(
 app.include_router(incidents.router)
 app.include_router(reports.router)
 app.include_router(management.router)
+app.include_router(me.router)
 
 
 @app.get("/health")
