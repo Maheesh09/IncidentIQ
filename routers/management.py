@@ -379,7 +379,7 @@ async def create_api_key(
     db.add(api_key)
     await db.flush()
 
-    logger.info("User %s created API key %s", user_id, key_prefix)
+    logger.info("User %s created API key record %s", user_id, api_key.id)
 
     return CreateAPIKeyResponse(
         **_to_summary(api_key).model_dump(),
