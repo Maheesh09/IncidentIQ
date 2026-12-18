@@ -12,6 +12,7 @@ env:
   SERVICE: incidentiq
   REGISTRY: us-central1-docker.pkg.dev
   IMAGE: us-central1-docker.pkg.dev/incidentiq-prod/incidentiq-repo/incidentiq
+  RUNTIME_SERVICE_ACCOUNT: incidentiq-runtime@incidentiq-prod.iam.gserviceaccount.com
 
 jobs:
   deploy:
@@ -58,4 +59,5 @@ jobs:
             --image=${{ env.IMAGE }}:${{ github.sha }} \
             --platform=managed \
             --region=${{ env.REGION }} \
+            --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }} \
             --quiet
