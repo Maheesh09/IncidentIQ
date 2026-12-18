@@ -26,9 +26,6 @@ class Settings(BaseSettings):
     # API key pepper for hashing
     api_key_pepper: str
 
-    # Secret for bootstrapping admin users
-    admin_bootstrap_secret: str | None = None
-
     # CORS configuration
     cors_allowed_origins: list[str] = ["http://localhost:3000"]
 

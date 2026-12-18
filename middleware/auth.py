@@ -11,7 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from database import AsyncSessionLocal
 from models.incident import APIKey, Organisation, User
-from utils.auth import hash_api_key, hash_api_key_legacy_sha256, verify_admin_secret
+from utils.auth import hash_api_key, hash_api_key_legacy_sha256
 from utils.firebase_auth import InvalidFirebaseToken, verify_id_token
 
 from datetime import datetime, timezone
@@ -29,10 +29,6 @@ PUBLIC_ROUTES = {
 
 # Route prefixes that don't require authentication
 PUBLIC_PREFIXES = ()
-
-ADMIN_BOOTSTRAP_ROUTES = {
-    ("POST", "/management/organisations")
-}
 
 API_KEY_PREFIX = "iqk_live_"
 
@@ -145,27 +141,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if path in PUBLIC_ROUTES or path.startswith(PUBLIC_PREFIXES):
             return await call_next(request)
 
-        # 2. Admin bootstrap (left as is; removed in a later issue)
-        if (request.method, path) in ADMIN_BOOTSTRAP_ROUTES:
-            if verify_admin_secret(request.headers.get("X-Admin-Secret")):
-                logger.info(
-                    f"Admin bootstrap request accepted for {request.method} {path}"
-                )
-                return await call_next(request)
-            logger.warning(
-                f"Rejected admin bootstrap attempt for {request.method} {path}"
-            )
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Administrator credentials required"},
-            )
-
-        # 3. Find the route policy (default deny)
+        # 2. Find the route policy (default deny)
         policy = _match_policy(path)
         if policy is None:
             return _forbidden("Forbidden")
 
-        # 4. Read the bearer token
+        # 3. Read the bearer token
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return _unauthorized()
@@ -173,7 +154,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if not token:
             return _unauthorized()
 
-        # 5. Pick the path by token shape, then check the policy allows it
+        # 4. Pick the path by token shape, then check the policy allows it
         if token.startswith(API_KEY_PREFIX):
             if not policy.api_key:
                 return _unauthorized()
