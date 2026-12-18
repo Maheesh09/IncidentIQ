@@ -2,43 +2,10 @@
 from __future__ import annotations
 import re
 
-from pydantic import BaseModel, HttpUrl, Field, EmailStr, field_validator
+from pydantic import BaseModel, HttpUrl, Field, field_validator
 from typing import Any
 # POST /management/notifications
 VALID_NOTIFICATION_TYPES = {"slack", "pagerduty"}
-
-# POST /management/organisations
-class OrganisationRequest(BaseModel):
-    """Request body for registering a new organisation."""
-
-    name: str = Field(
-        ...,
-        min_length=2,
-        max_length=255,
-        description="Organisation display name",
-        examples=["Acme Corp SRE Team"]
-    )
-    admin_email: EmailStr = Field(
-        ...,
-        description="Admin contact email for the organisation",
-        examples=["sre-admin@acme.com"]
-    )
-
-
-class OrganisationResponse(BaseModel):
-    """Response returned after successfully registering an organisation.
-
-    The api_key field is shown exactly once — it cannot be retrieved again.
-    """
-
-    organisation_id: str
-    name: str
-    admin_email: EmailStr
-    api_key: str
-    key_prefix: str
-    message: str
-
-
 
 # POST /management/log-source
 class LogSourceRequest(BaseModel):

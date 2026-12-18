@@ -22,8 +22,6 @@ from models.management_schemas import (
     NotificationRequest,
     NotificationResponse,
     OrganisationDetailsResponse,
-    OrganisationRequest,
-    OrganisationResponse,
     WebhookRequest,
     WebhookResponse,
 )
@@ -37,64 +35,6 @@ MANUAL_SOURCE_SENTINEL = "manual-no-credentials" # nosec B105
 
 router = APIRouter(prefix="/management", tags=["management"])
 
-
-@router.post(
-    "/organisations",
-    status_code=201,
-)
-async def register_organisation(
-    request: OrganisationRequest,
-    db: AsyncSession = Depends(get_db),
-) -> OrganisationResponse:
-    """Register a new organisation and generate its first API key.
-
-    The API key is returned once and never stored in plaintext.
-    The customer must save it immediately — it cannot be retrieved again.
-    """
-    # Organisation names are not unique. A 409 on a taken name would let
-    # anyone probe which companies are customers. The id is the identity.
-
-    # Create the organisation
-    organisation = Organisation(
-        name=request.name,
-        admin_email=request.admin_email,
-        is_active=1,
-        created_at=datetime.now(timezone.utc).isoformat(),
-    )
-    db.add(organisation)
-    await db.flush()
-
-    # Generate API key
-    raw_key, key_hash, key_prefix = generate_api_key()
-
-    api_key = APIKey(
-        organisation_id=organisation.id,
-        name="Default key",
-        key_hash=key_hash,
-        key_prefix=key_prefix,
-        hash_version=2,  # New keys are HMAC-SHA-256 with pepper
-        is_active=1,
-        created_at=datetime.now(timezone.utc).isoformat(),
-    )
-    db.add(api_key)
-    await db.flush()
-
-    logger.info(
-        f"Organisation '{request.name}' registered — "
-        f"id: {organisation.id}, key prefix: {key_prefix}"
-    )
-
-    return OrganisationResponse(
-        organisation_id=str(organisation.id),
-        name=organisation.name,
-        admin_email=organisation.admin_email,
-        api_key=raw_key,
-        key_prefix=key_prefix,
-        message=(
-            "Organisation registered successfully. "
-            "Save your API key now — it will not be shown again."
-        ),
-    )
 
 @router.post(
     "/log-source",
