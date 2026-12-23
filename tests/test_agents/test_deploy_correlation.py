@@ -12,6 +12,7 @@ from agents.report import _notes
 from models.incident import Organisation
 from tests.factories import connect_github
 from tests.github_fake import INSTALLATION_ID, FakeGitHub
+from tests.test_agents.conftest import UNUSABLE_ANSWERS, FakeLLM, prompt_of
 
 COMMITS = "https://api.github.com/repos/acme/auth-service/commits"
 COMMIT = {
@@ -83,3 +84,48 @@ async def test_an_unusable_url_is_skipped(org: Organisation) -> None:
 
     assert "errors" not in result
     assert result["deploy_findings"]["skipped_reason"]
+
+
+async def test_commits_are_sent_and_the_confidence_is_kept_in_range(
+    fake_llm: FakeLLM,
+) -> None:
+    commit = {
+        "short_sha": "aaaaaaa",
+        "author": "Dana",
+        "message": "Change pool size",
+        "committed_at": "2026-01-01T09:50:00Z",
+        "changed_files": ["config.yaml"],
+        "risk_signals": ["High-risk file changed: config.yaml"],
+    }
+    ainvoke = fake_llm(
+        deploy_correlation,
+        {"most_likely_commit_sha": "aaaaaaa", "correlation_confidence": 3},
+    )
+
+    result = await deploy_correlation._reason_over_deploys([commit], None)
+
+    assert result["most_likely_commit_sha"] == "aaaaaaa"
+    assert result["correlation_confidence"] == 1.0
+    assert "High-risk file changed: config.yaml" in prompt_of(ainvoke)
+
+
+async def test_no_commits_need_no_model_call(fake_llm: FakeLLM) -> None:
+    ainvoke = fake_llm(deploy_correlation, {})
+
+    result = await deploy_correlation._reason_over_deploys([], None)
+
+    assert result["correlation_confidence"] == 0.0
+    ainvoke.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", [*UNUSABLE_ANSWERS, TimeoutError("slow")])
+async def test_unusable_answer_blames_no_commit(
+    fake_llm: FakeLLM, answer: object
+) -> None:
+    fake_llm(deploy_correlation, answer)
+    commit = {"short_sha": "a", "author": "", "message": "", "committed_at": ""}
+
+    result = await deploy_correlation._reason_over_deploys([commit], None)
+
+    assert result["most_likely_commit_sha"] is None
+    assert "manual correlation required" in result["verdict"]
