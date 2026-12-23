@@ -76,7 +76,7 @@ async def run_analysis(
     """
     incident = await _claim(incident_id)
     if incident is None:
-        logger.info("Incident %s is not queued, nothing to do", incident_id)
+        logger.info("The incident is not queued, nothing to do")
         return
 
     try:
@@ -92,7 +92,7 @@ async def run_analysis(
             affected_services=incident.affected_services,
         )
     except Exception as exc:
-        logger.exception("Analysis of incident %s failed", incident_id)
+        logger.exception("Analysis of incident %s failed", incident.id)
         if is_last_attempt:
             await _leave_processing(
                 incident_id,
