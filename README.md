@@ -422,6 +422,9 @@ without re-running the analysis.
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 Development happens on `dev` and merges to `main` via pull request, which triggers deployment.
 
+Migrations run before the new version goes live, while the old one still serves requests. They must
+work with both: add first, deploy, remove later. See [docs/migrations.md](docs/migrations.md).
+
 ---
 
 ## License

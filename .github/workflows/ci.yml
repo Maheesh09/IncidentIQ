@@ -121,6 +121,16 @@ jobs:
           pip install --require-hashes --only-binary :all: -r requirements.lock
           pip install --require-hashes --only-binary :all: -r requirements-dev.txt
 
+      - name: Migrate an empty database
+        # "check" fails if a model changed without a migration.
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres@localhost:5434/incidentiq_test
+          GEMINI_API_KEY: ci-dummy
+          API_KEY_PEPPER: ci-dummy
+        run: |
+          alembic upgrade head
+          alembic check
+
       - name: Run tests
         run: |
           pytest

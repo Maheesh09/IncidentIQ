@@ -6,11 +6,17 @@ on:
     branches:
       - main
 
+# Two migrations must never run at the same time
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: incidentiq-prod
   REGION: us-central1
   SERVICE: incidentiq
   WORKER_SERVICE: incidentiq-worker
+  MIGRATION_JOB: incidentiq-migrate
   REGISTRY: us-central1-docker.pkg.dev
   IMAGE: us-central1-docker.pkg.dev/incidentiq-prod/incidentiq-repo/incidentiq
   PUBLIC_BASE_URL: https://incidentiq-384221529062.us-central1.run.app
@@ -55,6 +61,19 @@ jobs:
       - name: Push Docker image
         run: |
           docker push ${{ env.IMAGE }}:${{ github.sha }}
+
+      - name: Migrate the database
+        # A failure stops the deploy, and the running version stays live.
+        # Set the repository variable once the job exists (docs/migrations.md).
+        if: vars.MIGRATE_ON_DEPLOY == 'true'
+        run: |
+          gcloud run jobs update ${{ env.MIGRATION_JOB }} \
+            --image=${{ env.IMAGE }}:${{ github.sha }} \
+            --region=${{ env.REGION }} \
+            --quiet
+          gcloud run jobs execute ${{ env.MIGRATION_JOB }} \
+            --region=${{ env.REGION }} \
+            --wait
 
       - name: Deploy the analysis worker
         # First the worker, so it understands every task the new API creates.

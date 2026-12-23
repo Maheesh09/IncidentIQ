@@ -14,7 +14,8 @@ from models.incident import AgentRun, Incident, RCAReport, Feedback, APIKey, Log
 
 config = context.config
 
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# "%" has a special meaning in ini files and is common in encoded passwords
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
