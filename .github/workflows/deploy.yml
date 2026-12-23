@@ -53,9 +53,13 @@ jobs:
           docker push ${{ env.IMAGE }}:${{ github.sha }}
 
       - name: Deploy to Cloud Run
+        # Analyses run after the HTTP response is sent. Without
+        # --no-cpu-throttling Cloud Run takes the CPU away at that point.
+        # Remove the flag once the Cloud Tasks worker runs them (issue 88).
         run: |
           gcloud run deploy ${{ env.SERVICE }} \
             --image=${{ env.IMAGE }}:${{ github.sha }} \
             --platform=managed \
             --region=${{ env.REGION }} \
+            --no-cpu-throttling \
             --quiet
