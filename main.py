@@ -102,13 +102,13 @@ def _create_worker() -> FastAPI:
     return worker
 
 
-async def budget_exceeded(_request: Request, exc: BudgetExceededError) -> JSONResponse:
+def budget_exceeded(_request: Request, exc: BudgetExceededError) -> JSONResponse:
     """Tell callers whether waiting helps (503) or their limit is used up (429)."""
     status_code = 429 if exc.limit is BudgetLimit.MONTHLY else 503
     return JSONResponse(status_code=status_code, content={"detail": exc.limit.value})
 
 
-async def queue_unavailable(
+def queue_unavailable(
     _request: Request, _exc: QueueUnavailableError
 ) -> JSONResponse:
     return JSONResponse(
