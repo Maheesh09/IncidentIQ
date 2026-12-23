@@ -10,6 +10,7 @@ env:
   PROJECT_ID: incidentiq-prod
   REGION: us-central1
   SERVICE: incidentiq
+  WORKER_SERVICE: incidentiq-worker
   REGISTRY: us-central1-docker.pkg.dev
   IMAGE: us-central1-docker.pkg.dev/incidentiq-prod/incidentiq-repo/incidentiq
   PUBLIC_BASE_URL: https://incidentiq-384221529062.us-central1.run.app
@@ -54,6 +55,17 @@ jobs:
       - name: Push Docker image
         run: |
           docker push ${{ env.IMAGE }}:${{ github.sha }}
+
+      - name: Deploy the analysis worker
+        # First the worker, so it understands every task the new API creates.
+        # Set the repository variable once docs/analysis-worker.md step 4 is done.
+        # The other settings of the service stay as they are.
+        if: vars.DEPLOY_WORKER == 'true'
+        run: |
+          gcloud run services update ${{ env.WORKER_SERVICE }} \
+            --image=${{ env.IMAGE }}:${{ github.sha }} \
+            --region=${{ env.REGION }} \
+            --quiet
 
       - name: Deploy to Cloud Run
         # Analyses run after the HTTP response is sent. Without
