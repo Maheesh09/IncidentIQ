@@ -99,7 +99,7 @@ class IncidentStatusResponse(BaseModel):
     current_agent: str | None
     agents_completed: list[str]
     agents_pending: list[str]
-    started_at: str | None
+    started_at: datetime | None
     elapsed_seconds: int | None
     error_message: str | None = None
 
@@ -124,7 +124,7 @@ class RCAReportResponse(BaseModel):
     root_causes: list[HypothesisSchema]
     immediate_fix: str | None
     prevention_note: str | None
-    generated_at: str
+    generated_at: datetime
     analysis_duration_seconds: int | None
     notes: list[str] = Field(
         default_factory=list,

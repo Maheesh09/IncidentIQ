@@ -150,7 +150,7 @@ async def _find_or_add_source(
         .limit(1)
     )
     source = result.scalar_one_or_none()
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc)
 
     if source is not None:
         source.updated_at = now

@@ -1,6 +1,7 @@
 """Configuring log sources and choosing between several of them."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import httpx
@@ -22,6 +23,9 @@ INCIDENT = {
     "github_repo_url": "https://github.com/acme/auth",
     "reported_at": "2026-01-01T10:00:00Z",
 }
+
+def _first_of(month: int) -> datetime:
+    return datetime(2026, month, 1, tzinfo=timezone.utc)
 
 
 async def _sources(db: AsyncSession) -> list[LogSourceConfig]:
@@ -70,10 +74,10 @@ async def test_incident_can_be_created_with_two_active_sources(
     db.add_all(
         [
             LogSourceConfig(
-                organisation_id=org.id, source_type="gcp", created_at="2026-01-01"
+                organisation_id=org.id, source_type="gcp", created_at=_first_of(1)
             ),
             LogSourceConfig(
-                organisation_id=org.id, source_type="datadog", created_at="2026-02-01"
+                organisation_id=org.id, source_type="datadog", created_at=_first_of(2)
             ),
         ]
     )
@@ -94,16 +98,16 @@ async def test_the_most_recently_saved_active_source_is_used(
             LogSourceConfig(
                 organisation_id=org.id,
                 source_type="gcp",
-                created_at="2026-01-01",
-                updated_at="2026-03-01",
+                created_at=_first_of(1),
+                updated_at=_first_of(3),
             ),
             LogSourceConfig(
-                organisation_id=org.id, source_type="datadog", created_at="2026-02-01"
+                organisation_id=org.id, source_type="datadog", created_at=_first_of(2)
             ),
             LogSourceConfig(
                 organisation_id=org.id,
                 source_type="aws",
-                created_at="2026-04-01",
+                created_at=_first_of(4),
                 is_active=0,
             ),
         ]

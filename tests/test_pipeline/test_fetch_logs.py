@@ -40,7 +40,7 @@ async def _run(incident: Incident) -> None:
         description=incident.description,
         raw_logs="",
         github_repo_url=incident.github_repo_url,
-        reported_at=incident.reported_at,
+        reported_at=incident.reported_at.isoformat(),
         organisation_id=str(incident.organisation_id),
     )
 
@@ -65,7 +65,7 @@ async def test_uploaded_logs_are_used_when_the_source_fails(
     logs = await runner._fetch_logs_for_incident(
         organisation_id=str(incident.organisation_id),
         raw_logs="uploaded",
-        reported_at=incident.reported_at,
+        reported_at=incident.reported_at.isoformat(),
     )
 
     assert logs == "uploaded"
@@ -81,7 +81,7 @@ async def test_impersonation_never_reads_secret_manager(
     logs = await runner._fetch_logs_for_incident(
         organisation_id=str(incident.organisation_id),
         raw_logs="",
-        reported_at=incident.reported_at,
+        reported_at=incident.reported_at.isoformat(),
     )
 
     assert logs == "ERROR boom"

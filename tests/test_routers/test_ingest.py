@@ -54,7 +54,7 @@ async def test_open_alert_creates_an_incident_and_starts_the_pipeline(
     assert incident.triggered_by == "alert"
     assert incident.status == "processing"
     assert incident.description.startswith("Sandbox checkout errors: Log match")
-    assert incident.reported_at == "2026-01-01T10:00:00+00:00"
+    assert incident.reported_at.isoformat() == "2026-01-01T10:00:00+00:00"
     assert incident.github_repo_url == "https://github.com/acme/checkout"
     assert "observed_value" not in incident.alert_payload
     assert run_pipeline.await_args.kwargs["affected_services"] == ["sandbox-checkout"]

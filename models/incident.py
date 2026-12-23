@@ -30,7 +30,9 @@ class Incident(Base):
     id: Mapped[str] = mapped_column(String(30), primary_key=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     github_repo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    reported_at: Mapped[str] = mapped_column(String(50), nullable=False)
+    reported_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     severity: Mapped[str | None] = mapped_column(String(20), nullable=True)
     incident_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -40,13 +42,17 @@ class Incident(Base):
     investigation_window: Mapped[dict | None] = mapped_column(
         JSONB, nullable=True
     )
-    started_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    completed_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    started_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     analysis_duration_seconds: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )
     created_at: Mapped[datetime.datetime] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     organisation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -74,6 +80,13 @@ class Incident(Base):
             "external_incident_id",
             unique=True,
         ),
+        # Serves the incident list: newest first, id as the tie-breaker
+        Index(
+            "ix_incidents_org_created",
+            "organisation_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
 class Organisation(Base):
@@ -95,8 +108,8 @@ class Organisation(Base):
     is_active: Mapped[bool] = mapped_column(
         Integer, nullable=False, default=1
     )
-    created_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     # One account per tenant, shared by all of its log sources
     gcp_service_account_email: Mapped[str | None] = mapped_column(
@@ -159,10 +172,12 @@ class APIKey(Base):
     key_prefix: Mapped[str] = mapped_column(String(12), nullable=False)
     hash_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")  # 1=legacy SHA-256, 2=HMAC-SHA-256 with pepper
     is_active: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
-    created_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    last_used_at: Mapped[str | None] = mapped_column(String(50), nullable=True)        
+    last_used_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 class IngestToken(Base):
     """Secret that lets a monitoring system report alerts for an organisation.
@@ -235,10 +250,12 @@ class LogSourceConfig(Base):
     secret_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     config_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     is_active: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
-    created_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    updated_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     __table_args__ = (
         CheckConstraint(
@@ -300,12 +317,14 @@ class WebhookConfig(Base):
     url: Mapped[str] = mapped_column(Text, nullable=False)
     secret: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
-    created_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    updated_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    last_delivered_at: Mapped[str | None] = mapped_column(
-        String(50), nullable=True
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_delivered_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     last_delivery_status: Mapped[str | None] = mapped_column(
         String(20), nullable=True
@@ -330,8 +349,12 @@ class AgentRun(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     findings: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    started_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    completed_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    started_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     organisation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -360,9 +383,9 @@ class RCAReport(Base):
     hypotheses: Mapped[dict] = mapped_column(JSONB, nullable=False)
     prevention_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw_report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    generated_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
-    )    
+    generated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
     organisation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(ORGANISATIONS_ID),
@@ -389,9 +412,9 @@ class Feedback(Base):
     hypothesis_rank: Mapped[int] = mapped_column(Integer, nullable=False)
     verdict: Mapped[str] = mapped_column(String(20), nullable=False)
     actual_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
-    submitted_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
-    )    
+    submitted_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
     organisation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(ORGANISATIONS_ID),
@@ -431,11 +454,15 @@ class NotificationConfig(Base):
         JSONB, nullable=True               # e.g. {"channel": "#incidents"}
     )
     is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    created_at: Mapped[str] = mapped_column(
-        String(50), nullable=False, server_default=func.now()
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    updated_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    last_notified_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_notified_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_notification_status: Mapped[str | None] = mapped_column(
         String(20), nullable=True
     )

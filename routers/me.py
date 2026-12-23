@@ -140,7 +140,7 @@ async def create_my_organisation(
         name=body.name,
         admin_email=user.email,
         is_active=1,
-        created_at=datetime.now(timezone.utc).isoformat(),
+        created_at=datetime.now(timezone.utc),
     )
     db.add(organisation)
     await db.flush()  # sends the INSERT so organisation.id is available

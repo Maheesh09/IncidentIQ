@@ -32,8 +32,8 @@ INCIDENT = {
 }
 
 
-def _now(**ago: int) -> str:
-    return (datetime.now(timezone.utc) - timedelta(**ago)).isoformat()
+def _now(**ago: int) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(**ago)
 
 
 def _alert(alert_id: str) -> dict:
@@ -139,7 +139,7 @@ async def test_only_analyses_started_this_month_count(
     db: AsyncSession, limited_org: Organisation
 ) -> None:
     last_month = quota.month_start() - timedelta(days=1)
-    await create_incident(db, limited_org, started_at=last_month.isoformat())
+    await create_incident(db, limited_org, started_at=last_month)
     await create_incident(db, limited_org)
 
     decision = await quota.check_analysis_budget(db, limited_org.id)

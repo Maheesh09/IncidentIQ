@@ -129,56 +129,24 @@ def _forbidden(detail: str) -> JSONResponse:
 # still keeping the audit timestamp accurate to within a few minutes.
 LAST_USED_REFRESH_SECONDS = 300
 
-async def _touch_last_used(db: AsyncSession, api_key: APIKey) -> None:
-    """Refresh an API key's last_used_at timestamp, throttled.
+async def _touch_last_used(db: AsyncSession, credential: APIKey | IngestToken) -> None:
+    """Refresh last_used_at, at most once per LAST_USED_REFRESH_SECONDS.
 
-    Writes only if the existing timestamp is missing or older than
-    LAST_USED_REFRESH_SECONDS. Failures are swallowed — an audit
-    timestamp is never worth failing an authenticated request over.
-
-    Args:
-        db: Active database session from the middleware.
-        api_key: The authenticated APIKey ORM object.
+    A failure is only logged: this timestamp is never worth failing an
+    authenticated request over.
     """
     now = datetime.now(timezone.utc)
-
-    if api_key.last_used_at is not None:
-        try:
-            previous = datetime.fromisoformat(api_key.last_used_at)
-            # Tolerate rows written before timestamps were timezone-aware
-            if previous.tzinfo is None:
-                previous = previous.replace(tzinfo=timezone.utc)
-            if (now - previous).total_seconds() < LAST_USED_REFRESH_SECONDS:
-                return
-        except ValueError:
-            # Unparseable timestamp — overwrite it with a good one
-            logger.warning(
-                f"Unparseable last_used_at on key {api_key.key_prefix}, overwriting"
-            )
-
-    try:
-        api_key.last_used_at = now.isoformat()
-        await db.commit()
-    except Exception as e:
-        await db.rollback()
-        logger.warning(
-            f"Failed to update last_used_at for key {api_key.key_prefix}: {e}"
-        )
-
-
-async def _touch_ingest_token(
-    db: AsyncSession, token: IngestToken, now: datetime
-) -> None:
-    """Refresh last_used_at, with the same throttling and tolerance as API keys."""
-    last_used = token.last_used_at
+    last_used = credential.last_used_at
     if last_used and (now - last_used).total_seconds() < LAST_USED_REFRESH_SECONDS:
         return
+
+    credential_id = credential.id
     try:
-        token.last_used_at = now
+        credential.last_used_at = now
         await db.commit()
     except SQLAlchemyError:
         await db.rollback()
-        logger.warning("Failed to update last_used_at for ingest token %s", token.id)
+        logger.warning("Failed to update last_used_at of credential %s", credential_id)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -308,7 +276,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.auth_type = "ingest"
             request.state.organisation_id = str(organisation.id)
             request.state.organisation_name = organisation.name
-            await _touch_ingest_token(db, token, now)
+            await _touch_last_used(db, token)
 
         return await call_next(request)
 

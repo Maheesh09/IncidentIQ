@@ -41,7 +41,7 @@ async def start_analysis(
         raise BudgetExceededError(decision.exceeded)
 
     incident.status = "processing"
-    incident.started_at = datetime.now(timezone.utc).isoformat()
+    incident.started_at = datetime.now(timezone.utc)
 
     background_tasks.add_task(
         run_pipeline,
@@ -49,7 +49,7 @@ async def start_analysis(
         description=incident.description,
         raw_logs=raw_logs,
         github_repo_url=incident.github_repo_url,
-        reported_at=incident.reported_at,
+        reported_at=incident.reported_at.isoformat(),
         organisation_id=str(incident.organisation_id),
         affected_services=incident.affected_services,
     )

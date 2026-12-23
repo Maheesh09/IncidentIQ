@@ -220,7 +220,7 @@ async def _persist_results(
             hypotheses=final_report.get("root_causes", []),
             prevention_note=final_report.get("prevention_note"),
             raw_report=final_report,
-            generated_at=datetime.now(timezone.utc).isoformat(),
+            generated_at=datetime.now(timezone.utc),
         ))
 
     if incident:
@@ -229,12 +229,11 @@ async def _persist_results(
         incident.incident_type = final_state.get("incident_type")
         incident.affected_services = final_state.get("affected_services")
         incident.investigation_window = final_state.get("investigation_window")
-        incident.completed_at = datetime.now(timezone.utc).isoformat()
-        incident.analysis_duration_seconds = (
-            final_report.get("analysis_duration_seconds")
-            if final_report
-            else None
-        )
+        incident.completed_at = datetime.now(timezone.utc)
+        if incident.started_at:
+            incident.analysis_duration_seconds = int(
+                (incident.completed_at - incident.started_at).total_seconds()
+            )
     return final_report
 
 
@@ -247,7 +246,7 @@ async def _mark_failed_in_session(db: AsyncSession, incident_id: str) -> None:
         incident = result.scalar_one_or_none()
         if incident:
             incident.status = "failed"
-            incident.completed_at = datetime.now(timezone.utc).isoformat()
+            incident.completed_at = datetime.now(timezone.utc)
         await db.commit()
     except Exception as db_error:
         logging.exception(
@@ -277,7 +276,7 @@ async def _record_agent_start(
         organisation_id=uuid.UUID(organisation_id) if organisation_id else None,
         agent_type=agent_type,
         status="running",
-        started_at=datetime.now(timezone.utc).isoformat(),
+        started_at=datetime.now(timezone.utc),
     )
     db.add(agent_run)
     await db.flush()
@@ -300,11 +299,9 @@ async def _record_agent_finish(
         findings: Structured output from the agent, if any.
         error_message: Error description if the agent failed.
     """
-    completed_at = datetime.now(timezone.utc).isoformat()
+    completed_at = datetime.now(timezone.utc)
 
-    started = datetime.fromisoformat(agent_run.started_at)
-    completed = datetime.fromisoformat(completed_at)
-    duration_ms = int((completed - started).total_seconds() * 1000)
+    duration_ms = int((completed_at - agent_run.started_at).total_seconds() * 1000)
 
     agent_run.status = status
     agent_run.findings = findings
@@ -471,9 +468,7 @@ async def _deliver_webhook_for_org(
         )
 
         # Update delivery status in database
-        webhook_config.last_delivered_at = (
-            datetime.now(timezone.utc).isoformat()
-        )
+        webhook_config.last_delivered_at = datetime.now(timezone.utc)
         webhook_config.last_delivery_status = (
             "success" if success else "failed"
         )
@@ -508,7 +503,7 @@ async def _mark_incident_failed(incident_id: str, reason: str) -> None:
             if incident:
                 incident.status = "failed"
                 incident.error_message = reason
-                incident.completed_at = datetime.now(timezone.utc).isoformat()
+                incident.completed_at = datetime.now(timezone.utc)
                 await db.commit()
     except Exception as e:
         logging.exception(
@@ -587,7 +582,7 @@ async def _deliver_notifications_for_org(
             results = await asyncio.gather(*coros, return_exceptions=True)
 
             # Stamp each config row with delivery outcome
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(timezone.utc)
             for channel, outcome in zip(channel_names, results, strict=True):
                 config = configs[channel]
                 config.last_notified_at = now

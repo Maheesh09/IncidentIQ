@@ -77,8 +77,8 @@ async def _insert_once(
             github_repo_url=organisation.default_github_repo_url,
             affected_services=alert.affected_services(),
             alert_payload=alert.model_dump(),
-            reported_at=_reported_at(alert.started_at).isoformat(),
-            created_at=datetime.now(timezone.utc).isoformat(),
+            reported_at=_reported_at(alert.started_at),
+            created_at=datetime.now(timezone.utc),
             status="pending",
         )
         .on_conflict_do_nothing(

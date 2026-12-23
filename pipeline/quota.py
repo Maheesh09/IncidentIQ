@@ -49,7 +49,7 @@ def month_start() -> datetime:
 async def _count_started_since(
     db: AsyncSession, since: datetime, organisation_id: uuid.UUID | None = None
 ) -> int:
-    query = select(func.count()).where(Incident.started_at >= since.isoformat())
+    query = select(func.count()).where(Incident.started_at >= since)
     if organisation_id is not None:
         query = query.where(Incident.organisation_id == organisation_id)
     return await db.scalar(query)
@@ -104,7 +104,7 @@ async def is_first_skip_this_month(
             Incident.organisation_id == organisation_id,
             Incident.status == "skipped",
             Incident.error_message == BudgetLimit.MONTHLY.value,
-            Incident.created_at >= month_start().isoformat(),
+            Incident.created_at >= month_start(),
         )
     )
     return skipped == 0

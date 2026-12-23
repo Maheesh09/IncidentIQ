@@ -87,9 +87,9 @@ async def create_incident(
         id=incident_id,
         description=request.description,
         github_repo_url=github_repo_url,
-        reported_at=request.reported_at.isoformat(),
+        reported_at=request.reported_at,
         status="pending",
-        created_at=datetime.now(timezone.utc).isoformat(),
+        created_at=datetime.now(timezone.utc),
         organisation_id=uuid.UUID(organisation_id_str),
     )
     db.add(incident)
@@ -205,9 +205,8 @@ async def get_incident_status(
     # Calculate elapsed seconds
     elapsed_seconds = None
     if incident.started_at:
-        started = datetime.fromisoformat(incident.started_at)
         elapsed_seconds = int(
-            (datetime.now(timezone.utc) - started).total_seconds()
+            (datetime.now(timezone.utc) - incident.started_at).total_seconds()
         )
 
     return IncidentStatusResponse(
@@ -337,7 +336,7 @@ async def submit_feedback(
         hypothesis_rank=request.hypothesis_rank,
         verdict=request.verdict,
         actual_cause=request.actual_cause,
-        submitted_at=datetime.now(timezone.utc).isoformat(),
+        submitted_at=datetime.now(timezone.utc),
     )
     db.add(feedback)
 

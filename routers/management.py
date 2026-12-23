@@ -65,14 +65,14 @@ async def configure_webhook(
         existing_config.url = webhook_url
         existing_config.secret = body.secret
         existing_config.is_active = 1
-        existing_config.updated_at = datetime.now(timezone.utc).isoformat()
+        existing_config.updated_at = datetime.now(timezone.utc)
     else:
         webhook_config = WebhookConfig(
             organisation_id=uuid.UUID(organisation_id),
             url=webhook_url,
             secret=body.secret,
             is_active=1,
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=datetime.now(timezone.utc),
         )
         db.add(webhook_config)
 
@@ -124,7 +124,7 @@ async def configure_notification(
         existing.secret_name = secret_name
         existing.config_metadata = body.config_metadata
         existing.is_active = 1
-        existing.updated_at = datetime.now(timezone.utc).isoformat()
+        existing.updated_at = datetime.now(timezone.utc)
     else:
         notification_config = NotificationConfig(
             organisation_id=uuid.UUID(organisation_id),
@@ -132,7 +132,7 @@ async def configure_notification(
             secret_name=secret_name,
             config_metadata=body.config_metadata,
             is_active=1,
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=datetime.now(timezone.utc),
         )
         db.add(notification_config)
 
@@ -292,7 +292,7 @@ async def create_api_key(
         key_prefix=key_prefix,
         hash_version=2,
         is_active=1,
-        created_at=datetime.now(timezone.utc).isoformat(),
+        created_at=datetime.now(timezone.utc),
     )
     db.add(api_key)
     await db.flush()

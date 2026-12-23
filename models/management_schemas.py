@@ -245,13 +245,13 @@ class OrganisationDetailsResponse(BaseModel):
     log_source_target_project_id: str | None = None
     webhook_configured: bool
     slack_configured: bool = False
-    slack_last_notified_at: str | None = None
+    slack_last_notified_at: datetime | None = None
     slack_last_status: str | None = None
     pagerduty_configured: bool = False
-    pagerduty_last_notified_at: str | None = None
+    pagerduty_last_notified_at: datetime | None = None
     pagerduty_last_status: str | None = None
     default_github_repo_url: str | None = None
-    created_at: str
+    created_at: datetime
 
 
 # PATCH /management/organisation
@@ -433,9 +433,9 @@ class NotificationStatusResponse(BaseModel):
 
     slack_configured: bool
     pagerduty_configured: bool
-    slack_last_notified_at: str | None = None
+    slack_last_notified_at: datetime | None = None
     slack_last_status: str | None = None
-    pagerduty_last_notified_at: str | None = None
+    pagerduty_last_notified_at: datetime | None = None
     pagerduty_last_status: str | None = None    
 
 # /me endpoints (Firebase users)
@@ -492,8 +492,8 @@ class APIKeySummary(BaseModel):
     id: str
     name: str
     key_prefix: str
-    created_at: str
-    last_used_at: str | None
+    created_at: datetime
+    last_used_at: datetime | None
     is_active: bool
 
 

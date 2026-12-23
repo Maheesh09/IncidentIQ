@@ -73,7 +73,7 @@ async def create_user(
 async def create_incident(
     db: AsyncSession, org: Organisation, **overrides: object
 ) -> Incident:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc)
     values = {
         "id": f"INC-20260101-{uuid.uuid4().hex[:8].upper()}",
         "description": "Auth service returning 500s",
