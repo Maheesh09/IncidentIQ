@@ -147,11 +147,14 @@ gives tenants their own quota of service accounts.
 gcloud projects create "$TENANTS_PROJECT" --name "IncidentIQ tenants"
 
 gcloud services enable iam.googleapis.com iamcredentials.googleapis.com \
-  --project "$TENANTS_PROJECT"
+  logging.googleapis.com --project "$TENANTS_PROJECT"
 
 gcloud services enable iam.googleapis.com iamcredentials.googleapis.com \
   --project "$PROD_PROJECT"
 ```
+
+The Logging API is needed here because Google counts an API call against the project that owns
+the calling service account. Without it, every read of a customer's logs fails.
 
 The project holds no billable resources. If enabling the APIs asks for a billing account,
 link the same one as `incidentiq-prod`:

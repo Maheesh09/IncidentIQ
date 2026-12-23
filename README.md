@@ -89,30 +89,50 @@ sequenceDiagram
 
 ## Quick start
 
-**1. Register and get an API key**
+**1. Sign in and create your organisation**
+
+Sign in with Firebase Authentication in the dashboard, then call the API with your
+Firebase ID token. Your email address must be verified.
 
 ```bash
-curl -X POST https://incidentiq-384221529062.us-central1.run.app/management/organisations \
+curl -X POST https://incidentiq-384221529062.us-central1.run.app/me/organisation \
+  -H "Authorization: Bearer <firebase_id_token>" \
   -H "Content-Type: application/json" \
-  -d '{"name": "Acme SRE Team", "admin_email": "sre@acme.com"}'
+  -d '{"name": "Acme SRE Team"}'
+```
+
+You become the owner of the new organisation.
+
+**2. Create an API key**
+
+```bash
+curl -X POST https://incidentiq-384221529062.us-central1.run.app/management/api-keys \
+  -H "Authorization: Bearer <firebase_id_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "CI pipeline"}'
 ```
 
 The API key is returned **once** and never stored in readable form. Save it.
+Machines use it for the `/incidents` endpoints.
 
-**2. Connect a log source** *(optional -you can upload logs manually instead)*
+**3. Connect a log source** *(optional -you can upload logs manually instead)*
 
 ```bash
 curl -X POST https://incidentiq-384221529062.us-central1.run.app/management/log-source \
-  -H "Authorization: Bearer iqk_live_..." \
+  -H "Authorization: Bearer <firebase_id_token>" \
   -H "Content-Type: application/json" \
   -d '{
     "source_type": "gcp_logging",
-    "credentials": {"project_id": "my-project", "service_account_key": "..."},
-    "config_metadata": {"service_name": "auth-service"}
+    "auth_mode": "impersonation",
+    "target_project_id": "my-project",
+    "log_filter": "severity>=ERROR"
   }'
 ```
 
-**3. Report an incident**
+No key is needed. First grant our service account read access, as described in
+[Connect a GCP project](docs/gcp-setup.md).
+
+**4. Report an incident**
 
 ```bash
 curl -X POST https://incidentiq-384221529062.us-central1.run.app/incidents \
@@ -128,7 +148,7 @@ curl -X POST https://incidentiq-384221529062.us-central1.run.app/incidents \
 With a log source configured, analysis starts immediately. Otherwise upload logs to
 `POST /incidents/{id}/logs` to trigger it.
 
-**4. Get the report**
+**5. Get the report**
 
 ```bash
 curl https://incidentiq-384221529062.us-central1.run.app/incidents/INC-20260718-A3F9C12B/report \
@@ -139,7 +159,21 @@ curl https://incidentiq-384221529062.us-central1.run.app/incidents/INC-20260718-
 
 ## API reference
 
-All endpoints require `Authorization: Bearer <api_key>` except where marked public.
+Every endpoint needs an `Authorization: Bearer <token>` header, except where marked public.
+The token is either an API key (`iqk_live_...`, for machines) or a Firebase ID token (for people).
+
+| Endpoints | API key | Firebase ID token |
+|---|---|---|
+| `/incidents` | ✅ | ✅ |
+| `/management` | - | ✅ |
+| `/me` | - | ✅ |
+
+### Account
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/me` | Current user and their organisation |
+| `POST` | `/me/organisation` | Create an organisation and become its owner |
 
 ### Incidents
 
@@ -155,18 +189,22 @@ All endpoints require `Authorization: Bearer <api_key>` except where marked publ
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `POST` | `/management/organisations` | Register an organisation · **public** |
-| `POST` | `/management/log-source` | Configure a log connector |
+| `GET` | `/management/gcp/connection-info` | Service account to grant access to, with ready commands · owner only |
+| `POST` | `/management/log-source/test` | Check that we can read a GCP project's logs · owner only |
+| `POST` | `/management/log-source` | Configure a log connector · owner only |
 | `POST` | `/management/webhook` | Configure RCA report delivery — see [verifying webhook signatures](docs/webhooks.md) |
 | `GET` | `/management/organisations/me` | View current configuration |
+| `GET` | `/management/api-keys` | List the organisation's API keys |
+| `POST` | `/management/api-keys` | Create an API key · owner only |
+| `DELETE` | `/management/api-keys/{id}` | Revoke an API key · owner only |
 | `GET` | `/health` | Health check · **public** |
 
 ### Supported log sources
 
 | Type | Value | Notes |
 |---|---|---|
-| Google Cloud Logging | `gcp_logging` | Supports custom log filters |
-| AWS CloudWatch | `aws_cloudwatch` | Defaults to `/aws/ecs/{service}` log group |
+| Google Cloud Logging | `gcp_logging` | No key needed. Supports custom log filters |
+| AWS CloudWatch | `aws` | Defaults to `/aws/ecs/{service}` log group |
 | Datadog | `datadog` | Filters by service tag |
 | Manual upload | `manual` | No credentials required |
 

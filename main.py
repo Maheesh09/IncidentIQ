@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from database import engine
 from middleware.auth import AuthMiddleware
-from routers import incidents, management, me
+from routers import incidents, log_sources, management, me
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,7 @@ app.add_middleware(
 )
 app.include_router(incidents.router)
 app.include_router(management.router)
+app.include_router(log_sources.router)
 app.include_router(me.router)
 
 

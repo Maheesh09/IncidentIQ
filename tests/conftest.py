@@ -178,4 +178,5 @@ def store_secret(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """Replace the Secret Manager write used by the management endpoints."""
     fake = AsyncMock(name="store_secret")
     monkeypatch.setattr("routers.management.store_secret", fake)
+    monkeypatch.setattr("routers.log_sources.store_secret", fake)
     return fake
