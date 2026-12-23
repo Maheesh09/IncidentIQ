@@ -53,4 +53,5 @@ if __name__ == "__main__":
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8080"))
     log("INFO", f"Sandbox listening on port {port}")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    # Cloud Run terminates HTTPS and forwards plain HTTP to the container
+    ThreadingHTTPServer((host, port), Handler).serve_forever()  # NOSONAR
