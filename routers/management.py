@@ -21,6 +21,8 @@ from models.management_schemas import (
     NotificationRequest,
     NotificationResponse,
     OrganisationDetailsResponse,
+    OrganisationSettingsResponse,
+    UpdateOrganisationRequest,
     WebhookRequest,
     WebhookResponse,
 )
@@ -225,8 +227,31 @@ async def get_organisation_details(
         pagerduty_last_status=(
             pagerduty.last_notification_status if pagerduty else None
         ),
+        default_github_repo_url=organisation.default_github_repo_url,
         created_at=organisation.created_at,
-    )    
+    )
+
+
+@router.patch("/organisation", status_code=200, responses=OWNER_ONLY_RESPONSES)
+async def update_organisation(
+    request: Request,
+    body: UpdateOrganisationRequest,
+    db: DbSession,
+    user_id: OwnerId,
+) -> OrganisationSettingsResponse:
+    """Change organisation settings. Only the fields that are sent change."""
+    organisation = await db.get_one(
+        Organisation, uuid.UUID(request.state.organisation_id)
+    )
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(organisation, field, value)
+
+    logger.info("User %s updated organisation %s", user_id, organisation.id)
+    return OrganisationSettingsResponse(
+        organisation_id=str(organisation.id),
+        default_github_repo_url=organisation.default_github_repo_url,
+    )
+
 
 def _to_summary(api_key: APIKey) -> APIKeySummary:
     return APIKeySummary(

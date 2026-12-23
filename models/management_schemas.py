@@ -1,6 +1,8 @@
 # models/management_schemas.py
 from __future__ import annotations
+
 import re
+from datetime import datetime
 
 from pydantic import BaseModel, HttpUrl, Field, field_validator, model_validator
 from typing import Annotated, Any, Literal, Self
@@ -248,7 +250,66 @@ class OrganisationDetailsResponse(BaseModel):
     pagerduty_configured: bool = False
     pagerduty_last_notified_at: str | None = None
     pagerduty_last_status: str | None = None
+    default_github_repo_url: str | None = None
     created_at: str
+
+
+# PATCH /management/organisation
+class UpdateOrganisationRequest(BaseModel):
+    """Fields that are left out stay unchanged. null clears the value."""
+
+    default_github_repo_url: (
+        Annotated[
+            str,
+            Field(
+                max_length=200,
+                pattern=r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
+                description="Repository for incidents that do not name one",
+                examples=["https://github.com/acme/checkout"],
+            ),
+        ]
+        | None
+    ) = None
+
+
+class OrganisationSettingsResponse(BaseModel):
+    """Organisation settings an owner can change."""
+
+    organisation_id: str
+    default_github_repo_url: str | None
+
+
+# /management/ingest
+class IngestSettingsResponse(BaseModel):
+    """Where Cloud Monitoring sends alerts, and the token's status."""
+
+    ingest_url: str
+    username: str
+    has_token: bool
+    token_prefix: str | None
+    created_at: datetime | None
+    last_used_at: datetime | None
+
+
+class RotateIngestTokenRequest(BaseModel):
+    """Optional request body for rotating the ingest token."""
+
+    revoke_previous: bool = Field(
+        default=False,
+        description="Stop the old token right away. Use it if the token leaked",
+    )
+
+
+class RotateIngestTokenResponse(BaseModel):
+    """The new token, shown exactly once."""
+
+    token: str
+    token_prefix: str
+    created_at: datetime
+    previous_token_valid_until: datetime | None
+    ingest_url: str
+    username: str
+    gcloud_command: str
 
 
 class NotificationRequest(BaseModel):

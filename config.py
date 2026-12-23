@@ -37,6 +37,9 @@ class Settings(BaseSettings):
 
     firebase_project_id: str | None = None
 
+    # Where customers reach this API, used to build the alert webhook URL
+    public_base_url: str = "http://localhost:8080"
+
     # GCP project that holds one service account per tenant (see docs/infra.md)
     tenant_sa_project_id: str | None = None
 

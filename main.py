@@ -12,7 +12,7 @@ from database import engine
 from middleware.auth import AuthMiddleware
 from pipeline.quota import BudgetExceededError, BudgetLimit
 from utils.log_redaction import redact_access_log
-from routers import incidents, ingest, log_sources, management, me
+from routers import incidents, ingest, ingest_settings, log_sources, management, me
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET","POST","PUT","DELETE","OPTIONS"],
+    allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
     allow_headers=["Authorization","Content-Type"],
     
 )
@@ -75,6 +75,7 @@ app.include_router(incidents.router)
 app.include_router(ingest.router)
 app.include_router(management.router)
 app.include_router(log_sources.router)
+app.include_router(ingest_settings.router)
 app.include_router(me.router)
 
 

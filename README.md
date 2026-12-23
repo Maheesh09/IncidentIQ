@@ -193,6 +193,9 @@ The token is either an API key (`iqk_live_...`, for machines) or a Firebase ID t
 | `POST` | `/management/log-source/test` | Check that we can read a GCP project's logs · owner only |
 | `POST` | `/management/log-source` | Configure a log connector · owner only |
 | `POST` | `/management/webhook` | Configure RCA report delivery — see [verifying webhook signatures](docs/webhooks.md) |
+| `GET` | `/management/ingest` | Webhook URL and token status for Cloud Monitoring alerts |
+| `POST` | `/management/ingest/token/rotate` | Create a new alert token, shown once · owner only |
+| `PATCH` | `/management/organisation` | Set the default GitHub repository · owner only |
 | `GET` | `/management/organisations/me` | View current configuration |
 | `GET` | `/management/api-keys` | List the organisation's API keys |
 | `POST` | `/management/api-keys` | Create an API key · owner only |
@@ -300,6 +303,7 @@ Open http://localhost:8000/docs for interactive API documentation.
 | `DATABASE_URL` | ✅ | `postgresql+asyncpg://user:pass@host/incidentiq` |
 | `GEMINI_API_KEY` | ✅ | Google AI Studio API key |
 | `GITHUB_PAT` | ✅ | Personal access token with `repo` scope |
+| `PUBLIC_BASE_URL` | -| Public address of the API, used in the alert webhook URL |
 | `GCP_PROJECT_ID` | -| Required only for Secret Manager |
 | `TENANT_SA_PROJECT_ID` | -| GCP project for per-tenant service accounts (see [docs/infra.md](docs/infra.md)) |
 | `DEFAULT_LOOKBACK_MINUTES` | -| Investigation window size (default `30`) |
