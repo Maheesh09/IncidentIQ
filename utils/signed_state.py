@@ -7,7 +7,6 @@ signature stops anyone from changing it on the way.
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -60,7 +59,7 @@ def read_state(value: str, secret: str | None) -> InstallState:
         claims = json.loads(base64.urlsafe_b64decode(payload))
         state = InstallState(claims["org_id"], claims["user_id"])
         expires_at = claims["exp"]
-    except (binascii.Error, ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError) as exc:
         raise InvalidStateError("Content is not readable") from exc
 
     if expires_at < time.time():
