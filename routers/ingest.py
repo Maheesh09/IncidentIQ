@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.alert_schemas import AlertIncident, AlertPayload, AlertResponse
 from models.incident import Incident, Organisation
 from pipeline.launcher import new_incident_id, start_if_connected
+from pipeline.limit_notice import notify_monthly_limit
+from pipeline.quota import BudgetExceededError, BudgetLimit, is_first_skip_this_month
 from routers.deps import DbSession
 
 logger = logging.getLogger(__name__)
@@ -87,6 +89,25 @@ async def _insert_once(
     return result.scalar_one_or_none()
 
 
+async def _skip(
+    db: AsyncSession,
+    background_tasks: BackgroundTasks,
+    incident: Incident,
+    limit: BudgetLimit,
+) -> AlertResponse:
+    """Keep the alert on record without analysing it."""
+    if limit is BudgetLimit.MONTHLY and await is_first_skip_this_month(
+        db, incident.organisation_id
+    ):
+        background_tasks.add_task(notify_monthly_limit, incident.organisation_id)
+
+    incident.status = "skipped"
+    incident.error_message = limit.value
+    return AlertResponse(
+        status="skipped", incident_id=incident.id, reason=limit.value
+    )
+
+
 @router.post(
     "/gcp/alert",
     status_code=200,
@@ -127,7 +148,11 @@ async def receive_gcp_alert(
         return AlertResponse(status="duplicate", incident_id=existing_id)
 
     incident = await db.get_one(Incident, incident_id)
-    started = await start_if_connected(db, background_tasks, incident)
+    try:
+        started = await start_if_connected(db, background_tasks, incident)
+    except BudgetExceededError as exc:
+        return await _skip(db, background_tasks, incident, exc.limit)
+
     logger.info("Incident %s created from an alert, started=%s", incident_id, started)
     return AlertResponse(
         status="accepted",

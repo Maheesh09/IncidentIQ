@@ -304,6 +304,7 @@ Open http://localhost:8000/docs for interactive API documentation.
 | `TENANT_SA_PROJECT_ID` | -| GCP project for per-tenant service accounts (see [docs/infra.md](docs/infra.md)) |
 | `DEFAULT_LOOKBACK_MINUTES` | -| Investigation window size (default `30`) |
 | `MAX_LOG_SIZE_BYTES` | -| Upload limit (default `10485760`) |
+| `GLOBAL_MAX_ANALYSES_PER_HOUR` | -| Safety stop across all organisations (default `100`) |
 
 ### Docker
 

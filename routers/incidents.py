@@ -52,7 +52,13 @@ async def _get_own_incident(
     return incident
 
 
-@router.post("/", status_code=202)
+BUDGET_RESPONSES = {
+    429: {"description": "The monthly analysis limit is reached"},
+    503: {"description": "Too many analyses are running, try again later"},
+}
+
+
+@router.post("/", status_code=202, responses=BUDGET_RESPONSES)
 async def create_incident(
     request: IncidentRequest,
     background_tasks: BackgroundTasks,
@@ -112,6 +118,7 @@ async def create_incident(
     "/{incident_id}/logs",
     status_code=200,
     responses={
+        **BUDGET_RESPONSES,
         400: {"description": "Log file exceeds the maximum size"},
         404: {"description": "Incident not found"},
         409: {"description": "Logs were already uploaded for this incident"},
@@ -151,7 +158,7 @@ async def upload_logs(
     # Decode log content
     raw_logs = content.decode("utf-8", errors="replace")
 
-    start_analysis(background_tasks, incident, raw_logs)
+    await start_analysis(db, background_tasks, incident, raw_logs)
 
     logger.info(
         f"Logs uploaded for incident {incident_id} — "

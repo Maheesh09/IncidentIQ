@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     # Pipeline behaviour
     default_lookback_minutes: int = 30
     max_log_size_bytes: int = 10 * 1024 * 1024  # 10MB
+    # Safety stop across all organisations, see pipeline/quota.py
+    global_max_analyses_per_hour: int = 100
 
     firebase_project_id: str | None = None
 

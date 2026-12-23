@@ -19,6 +19,7 @@ class Incident(Base):
 
     Represents a single production incident submitted for RCA analysis.
     Status transitions: pending -> processing -> completed | failed
+    An alert over an analysis limit is stored as skipped.
 
     Alert-triggered incidents carry the alert's own id in external_incident_id,
     which is unique per organisation so a repeated alert is stored once.

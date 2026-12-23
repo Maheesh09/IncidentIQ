@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.incident import Incident
+from pipeline.quota import BudgetExceededError, check_analysis_budget
 from pipeline.runner import run_pipeline
 from utils.log_sources import get_active_log_source
 
@@ -19,10 +20,15 @@ def new_incident_id() -> str:
     return f"INC-{date}-{uuid.uuid4().hex[:8].upper()}"
 
 
-def start_analysis(
-    background_tasks: BackgroundTasks, incident: Incident, raw_logs: str = ""
+async def start_analysis(
+    db: AsyncSession,
+    background_tasks: BackgroundTasks,
+    incident: Incident,
+    raw_logs: str = "",
 ) -> None:
     """Mark the incident as processing and run the pipeline after the response.
+
+    Raises BudgetExceededError, and changes nothing, if no analysis may start.
 
     ORDERING INVARIANT: run_pipeline opens its own session and reads this
     incident by ID. That read only succeeds because FastAPI (>=0.106) runs the
@@ -30,6 +36,10 @@ def start_analysis(
     commit, and do not replace BackgroundTasks with an out-of-process queue
     without reading the note in run_pipeline's docstring first.
     """
+    decision = await check_analysis_budget(db, incident.organisation_id)
+    if decision.exceeded is not None:
+        raise BudgetExceededError(decision.exceeded)
+
     incident.status = "processing"
     incident.started_at = datetime.now(timezone.utc).isoformat()
 
@@ -52,9 +62,12 @@ async def start_if_connected(
 
     Returns:
         False if the incident has to wait for a manual log upload.
+
+    Raises:
+        BudgetExceededError: If no analysis may start right now.
     """
     log_source = await get_active_log_source(db, incident.organisation_id)
     if log_source is None or log_source.source_type == "manual":
         return False
-    start_analysis(background_tasks, incident)
+    await start_analysis(db, background_tasks, incident)
     return True

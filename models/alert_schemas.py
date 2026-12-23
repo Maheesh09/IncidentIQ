@@ -84,7 +84,7 @@ class AlertPayload(_AlertModel):
 
 
 class AlertResponse(BaseModel):
-    """status is accepted, duplicate or ignored."""
+    """status is accepted, duplicate, skipped (over a limit) or ignored."""
 
     status: str
     incident_id: str | None = None
