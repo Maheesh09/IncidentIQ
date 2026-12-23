@@ -20,6 +20,14 @@ class Settings(BaseSettings):
     # GitHub
     github_pat: str
 
+    # GitHub App (see docs/github-app.md)
+    github_app_id: str | None = None
+    github_app_slug: str | None = None
+    github_app_client_id: str | None = None
+    github_app_client_secret: str | None = None
+    github_app_private_key: str | None = None
+    github_state_secret: str | None = None
+
     # GCP
     gcp_project_id: str | None = None
 
@@ -39,6 +47,9 @@ class Settings(BaseSettings):
 
     # Where customers reach this API, used to build the alert webhook URL
     public_base_url: str = "http://localhost:8080"
+
+    # Where the browser goes after it comes back from GitHub
+    frontend_base_url: str = "http://localhost:3000"
 
     # GCP project that holds one service account per tenant (see docs/infra.md)
     tenant_sa_project_id: str | None = None

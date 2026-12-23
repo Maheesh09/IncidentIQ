@@ -19,6 +19,12 @@ os.environ.update(
         "GITHUB_PAT": "test-github-pat",
         "API_KEY_PEPPER": "test-pepper",
         "FIREBASE_PROJECT_ID": FIREBASE_PROJECT_ID,
+        "GITHUB_APP_ID": "1",
+        "GITHUB_APP_SLUG": "incidentiq-test",
+        "GITHUB_APP_CLIENT_ID": "test-client-id",
+        "GITHUB_APP_CLIENT_SECRET": "test-client-secret",
+        "GITHUB_STATE_SECRET": "test-state-secret",
+        "FRONTEND_BASE_URL": "http://localhost:3000",
         "TENANT_SA_PROJECT_ID": "test-tenants",
         "CORS_ALLOWED_ORIGINS": '["http://localhost:3000"]',
     }
@@ -34,11 +40,13 @@ from unittest.mock import AsyncMock  # noqa: E402
 import httpx  # noqa: E402
 import jwt  # noqa: E402
 import pytest  # noqa: E402
+from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
+from config import settings  # noqa: E402
 from database import AsyncSessionLocal, Base, engine  # noqa: E402
 from main import app  # noqa: E402
 from models.incident import Organisation  # noqa: E402
@@ -49,6 +57,8 @@ from tests.factories import (  # noqa: E402
     create_org,
     create_user,
 )
+from tests.github_fake import FakeGitHub  # noqa: E402
+from tools import github_app  # noqa: E402
 from utils import firebase_auth  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -192,4 +202,27 @@ def store_secret(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     fake = AsyncMock(name="store_secret")
     monkeypatch.setattr("routers.management.store_secret", fake)
     monkeypatch.setattr("routers.log_sources.store_secret", fake)
+    return fake
+
+
+@pytest.fixture
+def github(
+    monkeypatch: pytest.MonkeyPatch, google_signing_key: rsa.RSAPrivateKey
+) -> FakeGitHub:
+    """Route the App's calls to a fake GitHub instead of the real one."""
+    fake = FakeGitHub()
+    private_key = google_signing_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ).decode()
+    monkeypatch.setattr(settings, "github_app_private_key", private_key)
+
+    def open_client(token: str | None = None) -> httpx.AsyncClient:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        return httpx.AsyncClient(
+            headers=headers, transport=httpx.MockTransport(fake.handle)
+        )
+
+    monkeypatch.setattr(github_app, "_open_client", open_client)
     return fake

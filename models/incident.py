@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from sqlalchemy import ARRAY, Boolean, Integer, String, Text, ForeignKey, Index, func, text, UniqueConstraint, CheckConstraint, DateTime
+from sqlalchemy import ARRAY, BigInteger, Boolean, Integer, String, Text, ForeignKey, Index, func, text, UniqueConstraint, CheckConstraint, DateTime
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
@@ -245,6 +245,37 @@ class LogSourceConfig(Base):
             "auth_mode IN ('impersonation', 'key')",
             name="ck_log_source_configs_auth_mode",
         ),
+    )
+
+class GitHubInstallation(Base):
+    """A GitHub account whose repositories an organisation let us read.
+
+    installation_id is GitHub's own id. It is unique, so one installation
+    never serves two organisations.
+    """
+
+    __tablename__ = "github_installations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    organisation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey(ORGANISATIONS_ID), nullable=False, index=True
+    )
+    installation_id: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, unique=True
+    )
+    account_login: Mapped[str] = mapped_column(String(255), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    repository_selection: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    suspended_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 class WebhookConfig(Base):

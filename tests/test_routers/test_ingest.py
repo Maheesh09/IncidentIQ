@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.incident import Incident, Organisation
 from tests.factories import basic, connect_log_source, create_incident, create_org
-from utils.log_redaction import RedactAuthToken
+from utils.log_redaction import RedactSecretParameters
 
 URL = "/ingest/gcp/alert"
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
@@ -191,13 +191,14 @@ def test_the_token_is_removed_from_access_log_lines() -> None:
         __file__,
         1,
         '%s - "%s %s HTTP/%s" %d',
-        ("1.2.3.4", "POST", f"{URL}?auth_token=iqi_live_secret&x=1", "1.1", 200),
+        ("1.2.3.4", "POST", f"{URL}?auth_token=iqi_live_secret&code=c0de&x=1", "1.1", 200),
         None,
     )
 
-    RedactAuthToken().filter(record)
+    RedactSecretParameters().filter(record)
 
     assert "iqi_live_secret" not in record.getMessage()
+    assert "c0de" not in record.getMessage()
     assert "x=1" in record.getMessage()
 
 

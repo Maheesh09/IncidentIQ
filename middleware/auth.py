@@ -33,6 +33,8 @@ PUBLIC_ROUTES = {
     "/docs",
     "/openapi.json",
     "/redoc",
+    # A redirect from GitHub, which carries no token. It saves nothing.
+    "/github/callback",
 }
 
 # Route prefixes that don't require authentication

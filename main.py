@@ -12,7 +12,7 @@ from database import engine
 from middleware.auth import AuthMiddleware
 from pipeline.quota import BudgetExceededError, BudgetLimit
 from utils.log_redaction import redact_access_log
-from routers import incidents, ingest, ingest_settings, log_sources, management, me
+from routers import github, incidents, ingest, ingest_settings, log_sources, management, me
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +76,7 @@ app.include_router(ingest.router)
 app.include_router(management.router)
 app.include_router(log_sources.router)
 app.include_router(ingest_settings.router)
+app.include_router(github.router)
 app.include_router(me.router)
 
 
