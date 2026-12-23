@@ -19,6 +19,7 @@ os.environ.update(
         "GITHUB_PAT": "test-github-pat",
         "API_KEY_PEPPER": "test-pepper",
         "FIREBASE_PROJECT_ID": FIREBASE_PROJECT_ID,
+        "TENANT_SA_PROJECT_ID": "test-tenants",
         "CORS_ALLOWED_ORIGINS": '["http://localhost:3000"]',
     }
 )
@@ -88,6 +89,14 @@ def run_pipeline(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """Replace the pipeline entry point, so no test ever calls Gemini."""
     fake = AsyncMock(name="run_pipeline")
     monkeypatch.setattr("routers.incidents.run_pipeline", fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def provision_tenant_account(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Stop organisation creation from calling Google IAM."""
+    fake = AsyncMock(name="provision_tenant_account")
+    monkeypatch.setattr("routers.me.provision_tenant_account", fake)
     return fake
 
 
