@@ -7,7 +7,6 @@ when new rows are added while someone is reading.
 from __future__ import annotations
 
 import base64
-import binascii
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -34,7 +33,7 @@ class Cursor:
                 .partition("|")
             )
             cursor = cls(datetime.fromisoformat(created_at), row_id)
-        except (binascii.Error, ValueError) as exc:
+        except ValueError as exc:
             raise InvalidCursorError("Not a valid cursor") from exc
         if cursor.created_at.tzinfo is None or not row_id or "\0" in row_id:
             raise InvalidCursorError("Not a valid cursor")
