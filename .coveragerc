@@ -1,0 +1,14 @@
+[run]
+branch = true
+source = .
+omit =
+    alembic/*
+    scripts/*
+    sandbox/*
+    tests/*
+# SQLAlchemy runs its database calls in greenlets
+concurrency = greenlet,thread
+
+[report]
+skip_covered = true
+skip_empty = true

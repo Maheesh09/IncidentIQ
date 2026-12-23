@@ -343,6 +343,9 @@ pytest
 
 Set `TEST_DATABASE_URL` to use a different database. No test calls Gemini, Google or GitHub.
 
+`pytest --cov` also shows which lines no test reaches. CI stores the full report as the artifact
+`coverage`. A failing test stops both the pull request and the deploy.
+
 ---
 
 ## Project structure

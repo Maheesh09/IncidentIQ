@@ -24,8 +24,15 @@ env:
   RUNTIME_SERVICE_ACCOUNT: incidentiq-runtime@incidentiq-prod.iam.gserviceaccount.com
 
 jobs:
+  checks:
+    name: Checks
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   deploy:
     name: Build, Push and Deploy
+    needs: checks
     runs-on: ubuntu-latest
 
     permissions:
