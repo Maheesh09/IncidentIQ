@@ -41,6 +41,8 @@ PUBLIC_PREFIXES = ()
 
 API_KEY_PREFIX = "iqk_live_"
 
+INACTIVE_ORGANISATION = "Organisation is inactive"
+
 
 # ---------------------------------------------------------------------------
 # Route policy: which kind of credential each part of the API accepts.
@@ -259,7 +261,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         api_key, organisation = row
         if organisation.is_active != 1:
-            return _forbidden("Organisation is inactive")
+            return _forbidden(INACTIVE_ORGANISATION)
 
         request.state.auth_type = "api_key"
         request.state.organisation_id = str(organisation.id)
@@ -299,7 +301,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
             token, organisation = row
             if organisation.is_active != 1:
-                return _forbidden("Organisation is inactive")
+                return _forbidden(INACTIVE_ORGANISATION)
 
             request.state.auth_type = "ingest"
             request.state.organisation_id = str(organisation.id)
@@ -333,7 +335,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         user, organisation = row if row is not None else (None, None)
 
         if organisation is not None and organisation.is_active != 1:
-            return _forbidden("Organisation is inactive")
+            return _forbidden(INACTIVE_ORGANISATION)
 
         if policy.org_required and organisation is None:
             return _forbidden("Create an organisation first")
