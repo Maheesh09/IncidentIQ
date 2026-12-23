@@ -118,3 +118,11 @@ async def verify_id_token(token: str) -> FirebaseIdentity:
     except (jwt.PyJWTError, httpx.HTTPError, ValueError) as exc:
         logger.warning("Firebase token rejected: %s", exc)
         raise InvalidFirebaseToken("invalid token") from exc
+
+    firebase = claims.get("firebase") or {}
+    return FirebaseIdentity(
+        uid=sub,
+        email=claims.get("email"),
+        email_verified=bool(claims.get("email_verified", False)),
+        sign_in_provider=firebase.get("sign_in_provider"),
+    )
