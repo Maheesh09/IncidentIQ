@@ -49,6 +49,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # Only the Dockerfile opens the service to other machines
+    host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8080"))
     log("INFO", f"Sandbox listening on port {port}")
-    ThreadingHTTPServer(("", port), Handler).serve_forever()
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
