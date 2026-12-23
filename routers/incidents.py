@@ -4,29 +4,41 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timezone
+from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
 from pipeline.launcher import new_incident_id, start_analysis, start_if_connected
-from sqlalchemy import select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
 from models.incident import AgentRun, Feedback, Incident, Organisation, RCAReport
 from models.schemas import (
+    CommitSummary,
     FeedbackRequest,
     FeedbackResponse,
+    IncidentListResponse,
     IncidentRequest,
     IncidentResponse,
+    IncidentStatus,
     IncidentStatusResponse,
+    IncidentSummary,
     LogUploadResponse,
     RCAReportResponse,
     HypothesisSchema,
+    SubmittedFeedback,
+    TriggerSource,
 )
+from routers.deps import DbSession
+from tools.github_client import parse_repository
+from utils.pagination import Cursor, InvalidCursorError
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
+
+LIST_DESCRIPTION_LENGTH = 200
 
 
 async def _get_own_incident(
@@ -58,7 +70,81 @@ BUDGET_RESPONSES = {
 }
 
 
-@router.post("/", status_code=202, responses=BUDGET_RESPONSES)
+def _top_hypothesis(hypotheses: list[dict] | None) -> dict:
+    return min(hypotheses or [{}], key=lambda item: item.get("rank", 1))
+
+
+# Both spellings are served directly. FastAPI's redirect between them would make
+# some clients drop the Authorization header or the body.
+@router.get(
+    "",
+    status_code=200,
+    responses={400: {"description": "The cursor is not valid"}},
+)
+@router.get("/", include_in_schema=False)
+async def list_incidents(
+    http_request: Request,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+    status: IncidentStatus | None = None,
+    triggered_by: TriggerSource | None = None,
+) -> IncidentListResponse:
+    """List the organisation's incidents, newest first."""
+    query = (
+        select(
+            Incident.id,
+            func.left(Incident.description, LIST_DESCRIPTION_LENGTH).label("description"),
+            Incident.status,
+            Incident.triggered_by,
+            Incident.reported_at,
+            Incident.created_at,
+            Incident.completed_at,
+            RCAReport.hypotheses,
+        )
+        .outerjoin(RCAReport, RCAReport.incident_id == Incident.id)
+        .where(Incident.organisation_id == uuid.UUID(http_request.state.organisation_id))
+        .order_by(Incident.created_at.desc(), Incident.id.desc())
+        # One extra row tells whether there is another page
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        try:
+            last = Cursor.decode(cursor)
+        except InvalidCursorError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        query = query.where(tuple_(Incident.created_at, Incident.id) < (last.created_at, last.id))
+    if status is not None:
+        query = query.where(Incident.status == status)
+    if triggered_by is not None:
+        query = query.where(Incident.triggered_by == triggered_by)
+
+    rows = (await db.execute(query)).all()
+    page = rows[:limit]
+    items = []
+    for row in page:
+        top = _top_hypothesis(row.hypotheses)
+        items.append(
+            IncidentSummary(
+                id=row.id,
+                description=row.description,
+                status=row.status,
+                triggered_by=row.triggered_by,
+                reported_at=row.reported_at,
+                created_at=row.created_at,
+                completed_at=row.completed_at,
+                top_hypothesis_title=top.get("root_cause"),
+                top_hypothesis_confidence=top.get("confidence"),
+            )
+        )
+
+    has_more = len(rows) > limit
+    next_cursor = Cursor(page[-1].created_at, page[-1].id).encode() if has_more else None
+    return IncidentListResponse(items=items, next_cursor=next_cursor)
+
+
+@router.post("", status_code=202, responses=BUDGET_RESPONSES)
+@router.post("/", status_code=202, include_in_schema=False)
 async def create_incident(
     request: IncidentRequest,
     background_tasks: BackgroundTasks,
@@ -211,6 +297,10 @@ async def get_incident_status(
 
     return IncidentStatusResponse(
         incident_id=incident_id,
+        description=incident.description,
+        github_repo_url=incident.github_repo_url,
+        reported_at=incident.reported_at,
+        triggered_by=incident.triggered_by,
         status=incident.status,
         current_agent=current_agent,
         agents_completed=completed,
@@ -219,6 +309,47 @@ async def get_incident_status(
         elapsed_seconds=elapsed_seconds,
         error_message=incident.error_message,
     )
+
+async def _load_commits(db: AsyncSession, incident: Incident) -> list[CommitSummary]:
+    """The commits the deploy correlation agent looked at."""
+    findings = await db.scalar(
+        select(AgentRun.findings)
+        .where(
+            AgentRun.incident_id == incident.id,
+            AgentRun.agent_type == "deploy_correlation",
+        )
+        .order_by(AgentRun.started_at.desc())
+        .limit(1)
+    )
+    commits = (findings or {}).get("commits", [])
+    if not commits:
+        return []
+
+    repository = parse_repository(incident.github_repo_url)
+    return [
+        CommitSummary(
+            sha=commit["sha"],
+            message=commit["message"],
+            author=commit["author"],
+            timestamp=commit["committed_at"],
+            url=f"https://github.com/{repository}/commit/{commit['sha']}",
+        )
+        for commit in commits
+    ]
+
+
+async def _load_feedback(db: AsyncSession, incident_id: str) -> SubmittedFeedback | None:
+    feedback = await db.scalar(
+        select(Feedback).where(Feedback.incident_id == incident_id)
+    )
+    if feedback is None:
+        return None
+    return SubmittedFeedback(
+        hypothesis_rank=feedback.hypothesis_rank,
+        verdict=feedback.verdict,
+        actual_cause=feedback.actual_cause,
+    )
+
 
 @router.get(
     "/{incident_id}/report",
@@ -280,6 +411,8 @@ async def get_incident_report(
         generated_at=report.generated_at,
         analysis_duration_seconds=incident.analysis_duration_seconds,
         notes=(report.raw_report or {}).get("notes", []),
+        commits=await _load_commits(db, incident),
+        feedback=await _load_feedback(db, incident_id),
     )
 
 @router.post(

@@ -180,6 +180,7 @@ The token is either an API key (`iqk_live_...`, for machines) or a Firebase ID t
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/incidents` | Create an incident and start analysis · `202` |
+| `GET` | `/incidents` | List incidents, newest first. Filters: `status`, `triggered_by`, `limit`, `cursor` |
 | `POST` | `/incidents/{id}/logs` | Upload a log file (multipart) |
 | `GET` | `/incidents/{id}` | Poll analysis status and progress |
 | `GET` | `/incidents/{id}/report` | Retrieve the completed RCA report |

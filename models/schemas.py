@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from pydantic import BaseModel, HttpUrl, Field, field_validator
 
 MAX_CLOCK_SKEW_MINUTES = 5
+
+IncidentStatus = Literal["pending", "processing", "completed", "failed", "skipped"]
+TriggerSource = Literal["manual", "alert"]
 
 class IncidentRequest(BaseModel):
     """Request body for creating a new incident."""
@@ -74,6 +78,28 @@ class IncidentResponse(BaseModel):
     message: str
 
 
+# GET /incidents
+class IncidentSummary(BaseModel):
+    """One row of the incident list."""
+
+    id: str
+    description: str = Field(description="At most the first 200 characters")
+    status: IncidentStatus
+    triggered_by: TriggerSource
+    reported_at: datetime
+    created_at: datetime
+    completed_at: datetime | None
+    top_hypothesis_title: str | None
+    top_hypothesis_confidence: float | None
+
+
+class IncidentListResponse(BaseModel):
+    items: list[IncidentSummary]
+    next_cursor: str | None = Field(
+        description="Pass it as cursor to get the next page. Null on the last page"
+    )
+
+
 # POST /incidents/{id}/logs
 class LogUploadResponse(BaseModel):
     """Response body returned after successfully uploading a log file."""
@@ -95,7 +121,11 @@ class IncidentStatusResponse(BaseModel):
     """Response body for polling the current status of an incident analysis."""
 
     incident_id: str
-    status: str
+    description: str
+    github_repo_url: str | None
+    reported_at: datetime
+    triggered_by: TriggerSource
+    status: IncidentStatus
     current_agent: str | None
     agents_completed: list[str]
     agents_pending: list[str]
@@ -115,6 +145,22 @@ class HypothesisSchema(BaseModel):
     reasoning: str
 
 
+class CommitSummary(BaseModel):
+    """A commit that was made shortly before the incident."""
+
+    sha: str
+    message: str
+    author: str
+    timestamp: datetime
+    url: str
+
+
+class SubmittedFeedback(BaseModel):
+    hypothesis_rank: int
+    verdict: Literal["confirmed", "rejected"]
+    actual_cause: str | None
+
+
 class RCAReportResponse(BaseModel):
     """Response body for the final RCA report."""
 
@@ -130,6 +176,8 @@ class RCAReportResponse(BaseModel):
         default_factory=list,
         description="Parts of the analysis that were skipped, and why",
     )
+    commits: list[CommitSummary] = Field(default_factory=list)
+    feedback: SubmittedFeedback | None = None
 
 
 # POST /incidents/{id}/feedback
