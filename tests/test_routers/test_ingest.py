@@ -1,8 +1,10 @@
 """Alerts from Cloud Monitoring."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -12,7 +14,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.incident import Incident, Organisation
-from tests.factories import basic, connect_log_source, create_incident, create_org
+from tests.factories import (
+    basic,
+    connect_log_source,
+    create_incident,
+    create_ingest_token,
+    create_org,
+)
+from utils.auth import INGEST_TOKEN_GRACE
 from utils.log_redaction import RedactSecretParameters
 
 URL = "/ingest/gcp/alert"
@@ -86,6 +95,75 @@ async def test_repeated_alert_is_a_duplicate(
         "incident_id": first.json()["incident_id"],
     }
     assert len(await _incidents(db)) == 1
+
+
+async def test_the_same_alert_arriving_in_parallel_is_analysed_once(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    org: Organisation,
+    ingest_token: str,
+    open_alert: dict,
+    run_pipeline: AsyncMock,
+) -> None:
+    await connect_log_source(db, org)
+
+    responses = await asyncio.gather(
+        *(
+            client.post(URL, headers=basic(ingest_token), json=open_alert)
+            for _ in range(8)
+        )
+    )
+
+    statuses = [response.json()["status"] for response in responses]
+    assert sorted(statuses) == ["accepted"] + ["duplicate"] * 7
+    assert len({response.json()["incident_id"] for response in responses}) == 1
+    assert len(await _incidents(db)) == 1
+    run_pipeline.assert_awaited_once()
+
+
+async def test_a_repeated_alert_over_the_limit_stays_skipped(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    org: Organisation,
+    ingest_token: str,
+    open_alert: dict,
+    run_pipeline: AsyncMock,
+) -> None:
+    org.monthly_analysis_limit = 0
+    await connect_log_source(db, org)
+
+    first = await client.post(URL, headers=basic(ingest_token), json=open_alert)
+    second = await client.post(URL, headers=basic(ingest_token), json=open_alert)
+
+    assert first.json()["status"] == "skipped"
+    assert second.json()["status"] == "duplicate"
+    assert [incident.status for incident in await _incidents(db)] == ["skipped"]
+    run_pipeline.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("age", "status_code"),
+    [
+        (INGEST_TOKEN_GRACE - timedelta(minutes=1), 200),
+        (INGEST_TOKEN_GRACE + timedelta(minutes=1), 401),
+    ],
+)
+async def test_a_replaced_token_works_until_the_grace_period_ends(
+    client: httpx.AsyncClient,
+    db: AsyncSession,
+    org: Organisation,
+    open_alert: dict,
+    age: timedelta,
+    status_code: int,
+) -> None:
+    rotated_at = datetime.now(timezone.utc) - age
+    old_token, _ = await create_ingest_token(
+        db, org, is_active=False, rotated_at=rotated_at
+    )
+
+    response = await client.post(URL, headers=basic(old_token), json=open_alert)
+
+    assert response.status_code == status_code
 
 
 async def test_same_alert_id_in_another_organisation_is_not_a_duplicate(
