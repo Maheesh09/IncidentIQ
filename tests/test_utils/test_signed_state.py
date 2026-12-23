@@ -17,7 +17,10 @@ def test_a_state_can_be_read_back() -> None:
 
 
 def test_two_states_for_the_same_user_differ() -> None:
-    assert create_state(STATE, SECRET) != create_state(STATE, SECRET)
+    first = create_state(STATE, SECRET)
+    second = create_state(STATE, SECRET)
+
+    assert first != second
 
 
 def test_changed_content_is_rejected() -> None:
