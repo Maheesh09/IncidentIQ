@@ -1,6 +1,8 @@
 # config.py
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic_settings import BaseSettings
 
 
@@ -10,6 +12,9 @@ class Settings(BaseSettings):
     All values are read from a .env file at startup via pydantic-settings.
     Never hardcode secrets — add them to .env and reference them here.
     """
+
+    # Development features stay off unless they are asked for
+    env: Literal["development", "test", "production"] = "production"
 
     # Database
     database_url: str

@@ -14,6 +14,7 @@ FIREBASE_PROJECT_ID = "incidentiq-test"
 
 os.environ.update(
     {
+        "ENV": "test",
         "DATABASE_URL": TEST_DATABASE_URL,
         "GEMINI_API_KEY": "test-gemini-key",
         "API_KEY_PEPPER": "test-pepper",

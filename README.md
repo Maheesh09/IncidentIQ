@@ -307,12 +307,14 @@ Open http://localhost:8000/docs for interactive API documentation.
 
 | Variable | Required | Description |
 |---|---|---|
+| `ENV` | -| `development`, `test` or `production` (default). Only `development` may keep secrets in memory |
 | `DATABASE_URL` | ✅ | `postgresql+asyncpg://user:pass@host/incidentiq` |
 | `GEMINI_API_KEY` | ✅ | Google AI Studio API key |
+| `API_KEY_PEPPER` | ✅ | Long random value mixed into API key hashes. Changing it invalidates every key |
 | `GITHUB_APP_*`, `GITHUB_STATE_SECRET` | -| Needed to connect GitHub (see [docs/github-app.md](docs/github-app.md)) |
 | `FRONTEND_BASE_URL` | -| Where the browser returns after GitHub (default `http://localhost:3000`) |
 | `PUBLIC_BASE_URL` | -| Public address of the API, used in the alert webhook URL |
-| `GCP_PROJECT_ID` | -| Required only for Secret Manager |
+| `GCP_PROJECT_ID` | -| Project whose Secret Manager is used. On Cloud Run it is detected |
 | `TENANT_SA_PROJECT_ID` | -| GCP project for per-tenant service accounts (see [docs/infra.md](docs/infra.md)) |
 | `DEFAULT_LOOKBACK_MINUTES` | -| Investigation window size (default `30`) |
 | `MAX_LOG_SIZE_BYTES` | -| Upload limit (default `10485760`) |

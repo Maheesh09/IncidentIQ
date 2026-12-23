@@ -12,6 +12,7 @@ from database import engine
 from middleware.auth import AuthMiddleware
 from pipeline.quota import BudgetExceededError, BudgetLimit
 from utils.log_redaction import redact_access_log
+from utils.secret_manager import check_secret_storage
 from routers import github, incidents, ingest, ingest_settings, log_sources, management, me
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ async def lifespan(app: FastAPI):
     Shutdown: all connections in the pool are closed cleanly.
     """
     logger.info("IncidentIQ starting up")
+
+    check_secret_storage()
 
     # Validate CORS configuration at startup
     if not settings.cors_allowed_origins:

@@ -27,7 +27,7 @@ METADATA_PROJECT_URL = (
     "http://metadata.google.internal/computeMetadata/v1/project/project-id"  # NOSONAR
 )
 
-# Fallback for development without the Secret Manager library
+# Development only, see _uses_memory
 _local_secrets: dict[str, dict] = {}
 
 _metadata_project_id: str | None = None
@@ -35,6 +35,30 @@ _metadata_project_id: str | None = None
 
 class SecretStoreError(RuntimeError):
     """A secret could not be stored or read."""
+
+
+def _uses_memory() -> bool:
+    """Whether a developer works without Google Cloud.
+
+    Never in production: secrets in memory are lost on every restart.
+    """
+    return settings.env == "development" and (
+        secretmanager is None or not settings.gcp_project_id
+    )
+
+
+def check_secret_storage() -> None:
+    """Refuse to start if customer credentials could not be stored safely."""
+    if _uses_memory():
+        logger.warning(
+            "SECRETS ARE KEPT IN MEMORY and are lost on restart. "
+            "Set GCP_PROJECT_ID to use Secret Manager."
+        )
+    elif secretmanager is None:
+        raise SecretStoreError(
+            "google-cloud-secret-manager is not installed. It is required unless "
+            "ENV=development."
+        )
 
 
 @lru_cache(maxsize=1)
@@ -72,8 +96,8 @@ async def store_secret(secret_name: str, secret_value: dict) -> str:
     Raises:
         SecretStoreError: If Secret Manager is not available.
     """
-    if secretmanager is None:
-        logger.warning("Secret Manager is not installed, keeping secrets in memory")
+    if _uses_memory():
+        logger.warning("Secret %s is kept in memory only", secret_name)
         _local_secrets[secret_name] = secret_value
         return secret_name
 
@@ -110,7 +134,7 @@ async def retrieve_secret(secret_name: str) -> dict:
     Raises:
         SecretStoreError: If it does not exist or cannot be read.
     """
-    if secretmanager is None:
+    if _uses_memory():
         if secret_name not in _local_secrets:
             raise SecretStoreError(f"Secret '{secret_name}' is not in memory")
         return _local_secrets[secret_name]
