@@ -29,8 +29,7 @@ class RateLimiter:
         return True
 
     def _forget_before(self, cutoff: float) -> None:
-        for key, calls in list(self._calls.items()):
+        for calls in self._calls.values():
             while calls and calls[0] <= cutoff:
                 calls.popleft()
-            if not calls:
-                del self._calls[key]
+        self._calls = {key: calls for key, calls in self._calls.items() if calls}
