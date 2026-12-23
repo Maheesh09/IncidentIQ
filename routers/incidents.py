@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
-from pipeline.runner import run_pipeline
+from pipeline.launcher import new_incident_id, start_analysis, start_if_connected
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +23,6 @@ from models.schemas import (
     RCAReportResponse,
     HypothesisSchema,
 )
-from utils.log_sources import get_active_log_source
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +68,7 @@ async def create_incident(
     # Stamped by AuthMiddleware, which rejects callers without an organisation
     organisation_id_str: str = http_request.state.organisation_id
 
-    # Generate a human-readable incident ID
-    date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
-    unique_suffix = str(uuid.uuid4())[:8].upper()
-    incident_id = f"INC-{date_str}-{unique_suffix}"
+    incident_id = new_incident_id()
 
     if request.github_repo_url:
         github_repo_url = str(request.github_repo_url)
@@ -93,32 +89,7 @@ async def create_incident(
     db.add(incident)
     await db.flush()
 
-    # Auto-trigger pipeline if org has a non-manual log source configured
-    auto_triggered = False
-    log_source = await get_active_log_source(db, uuid.UUID(organisation_id_str))
-
-    if log_source and log_source.source_type != "manual":
-        incident.status = "processing"
-        incident.started_at = datetime.now(timezone.utc).isoformat()
-        await db.flush()
-
-        # ORDERING INVARIANT: run_pipeline opens its own session and
-        # reads this incident by ID. That read only succeeds because
-        # FastAPI (>=0.106) runs the get_db dependency's commit BEFORE
-        # background tasks execute. Do not move the commit, and do not
-        # replace BackgroundTasks with an out-of-process queue without
-        # reading the note in run_pipeline's docstring first.
-
-        background_tasks.add_task(
-            run_pipeline,
-            incident_id=incident_id,
-            description=request.description,
-            raw_logs="",
-            github_repo_url=github_repo_url,
-            reported_at=request.reported_at.isoformat(),
-            organisation_id=organisation_id_str,
-        )
-        auto_triggered = True
+    auto_triggered = await start_if_connected(db, background_tasks, incident)
 
     logger.info(
         f"Incident {incident_id} created — "
@@ -180,23 +151,7 @@ async def upload_logs(
     # Decode log content
     raw_logs = content.decode("utf-8", errors="replace")
 
-    # Update incident status and store started_at
-    incident.status = "processing"
-    incident.started_at = datetime.now(timezone.utc).isoformat()
-
-    # Flush so the status update is visible before pipeline starts
-    await db.flush()
-
-    # Trigger the pipeline as a background task
-    background_tasks.add_task(
-        run_pipeline,
-        incident_id=incident_id,
-        description=incident.description,
-        raw_logs=raw_logs,
-        github_repo_url=incident.github_repo_url,
-        reported_at=incident.reported_at,
-        organisation_id=str(incident.organisation_id) if incident.organisation_id else None,
-    )
+    start_analysis(background_tasks, incident, raw_logs)
 
     logger.info(
         f"Logs uploaded for incident {incident_id} — "

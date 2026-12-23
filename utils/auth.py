@@ -5,6 +5,7 @@ import hashlib
 import secrets
 import string
 import hmac
+from datetime import timedelta
 from config import settings
 
 
@@ -16,6 +17,10 @@ API_KEY_LENGTH = 40
 # keys, so neither can be used in place of the other.
 INGEST_TOKEN_PREFIX = "iqi_live_"
 INGEST_TOKEN_LENGTH = 32
+
+# How long a rotated ingest token keeps working, so customers can update
+# their notification channel without losing alerts.
+INGEST_TOKEN_GRACE = timedelta(hours=24)
 
 DISPLAY_PREFIX_LENGTH = 12
 

@@ -9,9 +9,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from database import engine
 from middleware.auth import AuthMiddleware
-from routers import incidents, log_sources, management, me
+from utils.log_redaction import redact_access_log
+from routers import incidents, ingest, log_sources, management, me
 
 logger = logging.getLogger(__name__)
+
+redact_access_log()
 
 
 @asynccontextmanager
@@ -67,6 +70,7 @@ app.add_middleware(
     
 )
 app.include_router(incidents.router)
+app.include_router(ingest.router)
 app.include_router(management.router)
 app.include_router(log_sources.router)
 app.include_router(me.router)

@@ -42,7 +42,13 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 from database import AsyncSessionLocal, Base, engine  # noqa: E402
 from main import app  # noqa: E402
 from models.incident import Organisation  # noqa: E402
-from tests.factories import bearer, create_api_key, create_org, create_user  # noqa: E402
+from tests.factories import (  # noqa: E402
+    bearer,
+    create_api_key,
+    create_ingest_token,
+    create_org,
+    create_user,
+)
 from utils import firebase_auth  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -88,7 +94,7 @@ async def client(db: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
 def run_pipeline(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """Replace the pipeline entry point, so no test ever calls Gemini."""
     fake = AsyncMock(name="run_pipeline")
-    monkeypatch.setattr("routers.incidents.run_pipeline", fake)
+    monkeypatch.setattr("pipeline.launcher.run_pipeline", fake)
     return fake
 
 
@@ -110,6 +116,13 @@ async def api_key(db: AsyncSession, org: Organisation) -> str:
     """The raw API key of an active key that belongs to `org`."""
     raw_key, _ = await create_api_key(db, org)
     return raw_key
+
+
+@pytest.fixture
+async def ingest_token(db: AsyncSession, org: Organisation) -> str:
+    """The raw value of `org`'s active ingest token."""
+    raw_token, _ = await create_ingest_token(db, org)
+    return raw_token
 
 
 @pytest.fixture(scope="session")

@@ -32,6 +32,7 @@ async def run_pipeline(
     github_repo_url: str | None,
     reported_at: str,
     organisation_id: str | None = None,
+    affected_services: list[str] | None = None,
 ) -> None:
     """Execute the full LangGraph pipeline for an incident.
 
@@ -47,6 +48,7 @@ async def run_pipeline(
             correlation is skipped.
         reported_at: ISO format string of when the incident was reported.
         organisation_id: Organisation UUID string, or None for legacy runs.
+        affected_services: Services already known from an alert, if any.
 
         Requires the incident row to be committed before this runs. Under
         FastAPI BackgroundTasks this is guaranteed — the get_db dependency
@@ -95,7 +97,7 @@ async def run_pipeline(
                 "github_repo_url": github_repo_url,
                 "reported_at": reported_at,
                 "severity": None,
-                "affected_services": None,
+                "affected_services": affected_services,
                 "investigation_window": None,
                 "incident_type": None,
                 "log_findings": None,
