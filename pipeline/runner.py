@@ -5,7 +5,7 @@ import logging
 import asyncio
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import AsyncSessionLocal
@@ -36,9 +36,9 @@ async def run_pipeline(
 ) -> None:
     """Execute the full LangGraph pipeline for an incident.
 
-    Runs as a FastAPI background task — not in the request/response cycle.
-    Fetches logs via connector if organisation has one configured.
-    Updates the incident status in the database when complete.
+    Fetches logs via connector if organisation has one configured and stores
+    the report. Call it through pipeline.jobs.run_analysis, which makes sure
+    that an incident is analysed once and handles what this function raises.
 
     Args:
         incident_id: The incident ID to analyse.
@@ -49,12 +49,6 @@ async def run_pipeline(
         reported_at: ISO format string of when the incident was reported.
         organisation_id: Organisation UUID string, or None for legacy runs.
         affected_services: Services already known from an alert, if any.
-
-        Requires the incident row to be committed before this runs. Under
-        FastAPI BackgroundTasks this is guaranteed — the get_db dependency
-        commits before background tasks execute. An out-of-process queue
-        (Cloud Tasks) provides no such guarantee; see the transactional
-        outbox note below before migrating.
     """
     logger.info(f"Pipeline starting for incident {incident_id}")
 
@@ -86,62 +80,63 @@ async def run_pipeline(
         await _mark_incident_failed(incident_id, reason)
         return
 
+    initial_state: IncidentState = {
+        "incident_id": incident_id,
+        "organisation_id": organisation_id,
+        "description": description,
+        "raw_logs": logs_to_analyse,
+        "github_repo_url": github_repo_url,
+        "reported_at": reported_at,
+        "severity": None,
+        "affected_services": affected_services,
+        "investigation_window": None,
+        "incident_type": None,
+        "log_findings": None,
+        "deploy_findings": None,
+        "hypotheses": None,
+        "final_report": None,
+        "errors": [],
+    }
 
     async with AsyncSessionLocal() as db:
-        try:
-            initial_state: IncidentState = {
-                "incident_id": incident_id,
-                "organisation_id": organisation_id,
-                "description": description,
-                "raw_logs": logs_to_analyse,
-                "github_repo_url": github_repo_url,
-                "reported_at": reported_at,
-                "severity": None,
-                "affected_services": affected_services,
-                "investigation_window": None,
-                "incident_type": None,
-                "log_findings": None,
-                "deploy_findings": None,
-                "hypotheses": None,
-                "final_report": None,
-                "errors": [],
-            }
-
-            # Record pipeline-level agent runs before invocation
-            agent_runs: dict[str, AgentRun] = {}
-            for agent_type in PIPELINE_AGENTS:
-                agent_runs[agent_type] = await _record_agent_start(
-                    db, incident_id, agent_type, organisation_id
-                )
-            await db.commit()
-
-            # Run the full pipeline
-            final_state = await pipeline.ainvoke(initial_state)
-
-            await _record_agent_results(db, agent_runs, final_state)
-            final_report = await _persist_results(db, incident_id, final_state)
-            await db.commit()
-
-            # Deliver webhook after committing the report
-            if final_report:
-                await _deliver_webhook_for_org(
-                    organisation_id=organisation_id,
-                    incident_id=incident_id,
-                    final_report=final_report,
-                )
-                await _deliver_notifications_for_org(
-                    organisation_id=organisation_id,
-                    incident_id=incident_id,
-                    final_report=final_report,
-                )
-
-            logging.info(
-                f"Pipeline completed successfully for incident {incident_id}"
+        # An earlier attempt may have left its records behind
+        await db.execute(delete(AgentRun).where(AgentRun.incident_id == incident_id))
+        agent_runs: dict[str, AgentRun] = {}
+        for agent_type in PIPELINE_AGENTS:
+            agent_runs[agent_type] = await _record_agent_start(
+                db, incident_id, agent_type, organisation_id
             )
+        await db.commit()
 
-        except Exception as e:
-            logging.exception(f"Pipeline failed for incident {incident_id}: {e}")
-            await _mark_failed_in_session(db, incident_id)
+        final_state = await pipeline.ainvoke(initial_state)
+
+        await _record_agent_results(db, agent_runs, final_state)
+        final_report = await _persist_results(db, incident_id, final_state)
+        await db.commit()
+
+    logger.info(f"Pipeline completed successfully for incident {incident_id}")
+    if final_report:
+        await _deliver_report(organisation_id, incident_id, final_report)
+
+
+async def _deliver_report(
+    organisation_id: str | None, incident_id: str, final_report: dict
+) -> None:
+    """Send the saved report out. A failed delivery never repeats the analysis."""
+    try:
+        await _deliver_webhook_for_org(
+            organisation_id=organisation_id,
+            incident_id=incident_id,
+            final_report=final_report,
+        )
+    except Exception:
+        logger.exception(f"Webhook delivery failed for incident {incident_id}")
+
+    await _deliver_notifications_for_org(
+        organisation_id=organisation_id,
+        incident_id=incident_id,
+        final_report=final_report,
+    )
 
 
 PIPELINE_AGENTS = (
@@ -235,23 +230,6 @@ async def _persist_results(
                 (incident.completed_at - incident.started_at).total_seconds()
             )
     return final_report
-
-
-async def _mark_failed_in_session(db: AsyncSession, incident_id: str) -> None:
-    """Best-effort: mark the incident failed using the pipeline's own session."""
-    try:
-        result = await db.execute(
-            select(Incident).where(Incident.id == incident_id)
-        )
-        incident = result.scalar_one_or_none()
-        if incident:
-            incident.status = "failed"
-            incident.completed_at = datetime.now(timezone.utc)
-        await db.commit()
-    except Exception as db_error:
-        logging.exception(
-            f"Failed to mark incident {incident_id} as failed: {db_error}"
-        )
 
 
 async def _record_agent_start(

@@ -18,7 +18,7 @@ class Incident(Base):
     """ORM model for the incidents table.
 
     Represents a single production incident submitted for RCA analysis.
-    Status transitions: pending -> processing -> completed | failed
+    Status transitions: pending -> queued -> processing -> completed | failed
     An alert over an analysis limit is stored as skipped.
 
     Alert-triggered incidents carry the alert's own id in external_incident_id,

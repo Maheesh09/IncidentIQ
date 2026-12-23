@@ -1,8 +1,9 @@
 # config.py
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -56,6 +57,17 @@ class Settings(BaseSettings):
     # GCP project that holds one service account per tenant (see docs/infra.md)
     tenant_sa_project_id: str | None = None
 
+    # "worker" runs queued analyses and serves nothing else
+    app_role: Literal["api", "worker"] = "api"
+
+    # Analysis queue (see docs/analysis-worker.md). Without it, analyses run in
+    # the API process.
+    tasks_queue: str | None = None
+    tasks_max_attempts: int = 3
+    worker_url: str | None = None
+    tasks_invoker_sa: str | None = None
+    uploads_bucket: str | None = None
+
     # High-risk file patterns for deploy correlation
     high_risk_file_patterns: list[str] = [
         ".yaml",
@@ -65,6 +77,15 @@ class Settings(BaseSettings):
         "auth",
         "config",
     ]
+
+    @model_validator(mode="after")
+    def queue_settings_belong_together(self) -> Self:
+        needed = (self.worker_url, self.tasks_invoker_sa, self.uploads_bucket)
+        if self.tasks_queue and not all(needed):
+            raise ValueError(
+                "TASKS_QUEUE also needs WORKER_URL, TASKS_INVOKER_SA and UPLOADS_BUCKET"
+            )
+        return self
 
     class Config:
         env_file = ".env"

@@ -64,9 +64,9 @@ async def _get_own_incident(
     return incident
 
 
-BUDGET_RESPONSES = {
+START_RESPONSES = {
     429: {"description": "The monthly analysis limit is reached"},
-    503: {"description": "Too many analyses are running, try again later"},
+    503: {"description": "The analysis cannot start right now, try again later"},
 }
 
 
@@ -143,7 +143,7 @@ async def list_incidents(
     return IncidentListResponse(items=items, next_cursor=next_cursor)
 
 
-@router.post("", status_code=202, responses=BUDGET_RESPONSES)
+@router.post("", status_code=202, responses=START_RESPONSES)
 @router.post("/", status_code=202, include_in_schema=False)
 async def create_incident(
     request: IncidentRequest,
@@ -196,7 +196,7 @@ async def create_incident(
 
     return IncidentResponse(
         incident_id=incident_id,
-        status="processing" if auto_triggered else "pending",
+        status="queued" if auto_triggered else "pending",
         message=message,
     )
 
@@ -204,7 +204,7 @@ async def create_incident(
     "/{incident_id}/logs",
     status_code=200,
     responses={
-        **BUDGET_RESPONSES,
+        **START_RESPONSES,
         400: {"description": "Log file exceeds the maximum size"},
         404: {"description": "Incident not found"},
         409: {"description": "Logs were already uploaded for this incident"},
@@ -219,9 +219,7 @@ async def upload_logs(
 ) -> LogUploadResponse:
     """Upload a raw log file for an existing incident.
 
-    Stores the log content on the incident record, updates status
-    to 'processing', and triggers the LangGraph pipeline as a
-    background task.
+    Starts the analysis. The incident waits as 'queued' until it begins.
     """
     incident = await _get_own_incident(db, http_request, incident_id)
 
@@ -254,7 +252,7 @@ async def upload_logs(
     return LogUploadResponse(
         incident_id=incident_id,
         log_size_bytes=log_size_bytes,
-        status="processing",
+        status="queued",
     )
 
 @router.get(

@@ -104,7 +104,7 @@ async def client(db: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
 def run_pipeline(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """Replace the pipeline entry point, so no test ever calls Gemini."""
     fake = AsyncMock(name="run_pipeline")
-    monkeypatch.setattr("pipeline.launcher.run_pipeline", fake)
+    monkeypatch.setattr("pipeline.jobs.run_pipeline", fake)
     return fake
 
 

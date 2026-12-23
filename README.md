@@ -314,6 +314,8 @@ Open http://localhost:8000/docs for interactive API documentation.
 | `API_KEY_PEPPER` | ✅ | Long random value mixed into API key hashes. Changing it invalidates every key |
 | `GITHUB_APP_*`, `GITHUB_STATE_SECRET` | -| Needed to connect GitHub (see [docs/github-app.md](docs/github-app.md)) |
 | `FRONTEND_BASE_URL` | -| Where the browser returns after GitHub (default `http://localhost:3000`) |
+| `APP_ROLE` | -| `api` (default) or `worker` |
+| `TASKS_QUEUE`, `WORKER_URL`, `TASKS_INVOKER_SA`, `UPLOADS_BUCKET` | -| Run analyses in a separate service (see [docs/analysis-worker.md](docs/analysis-worker.md)) |
 | `PUBLIC_BASE_URL` | -| Public address of the API, used in the alert webhook URL |
 | `GCP_PROJECT_ID` | -| Project whose Secret Manager is used. On Cloud Run it is detected |
 | `TENANT_SA_PROJECT_ID` | -| GCP project for per-tenant service accounts (see [docs/infra.md](docs/infra.md)) |

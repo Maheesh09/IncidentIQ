@@ -8,7 +8,9 @@ from pydantic import BaseModel, HttpUrl, Field, field_validator
 
 MAX_CLOCK_SKEW_MINUTES = 5
 
-IncidentStatus = Literal["pending", "processing", "completed", "failed", "skipped"]
+IncidentStatus = Literal[
+    "pending", "queued", "processing", "completed", "failed", "skipped"
+]
 TriggerSource = Literal["manual", "alert"]
 
 class IncidentRequest(BaseModel):
