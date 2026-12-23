@@ -7,7 +7,15 @@ from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.incident import APIKey, Incident, IngestToken, LogSourceConfig, Organisation, User
+from models.incident import (
+    APIKey,
+    GitHubInstallation,
+    Incident,
+    IngestToken,
+    LogSourceConfig,
+    Organisation,
+    User,
+)
 from utils.auth import generate_api_key, generate_ingest_token
 
 
@@ -105,6 +113,21 @@ async def connect_log_source(db: AsyncSession, org: Organisation) -> None:
             source_type="gcp",
             auth_mode="impersonation",
             target_project_id="acme-prod",
+        )
+    )
+    await db.commit()
+
+
+async def connect_github(
+    db: AsyncSession, org: Organisation, *, installation_id: int, account_login: str
+) -> None:
+    db.add(
+        GitHubInstallation(
+            organisation_id=org.id,
+            installation_id=installation_id,
+            account_login=account_login,
+            account_type="Organization",
+            repository_selection="selected",
         )
     )
     await db.commit()

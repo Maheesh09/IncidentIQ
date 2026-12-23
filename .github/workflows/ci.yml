@@ -54,7 +54,6 @@ jobs:
       # dummy values. Nothing connects to them.
       DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
       GEMINI_API_KEY: ci-dummy
-      GITHUB_PAT: ci-dummy
       API_KEY_PEPPER: ci-dummy
     steps:
       - name: Checkout code

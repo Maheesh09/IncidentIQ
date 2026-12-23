@@ -16,7 +16,6 @@ os.environ.update(
     {
         "DATABASE_URL": TEST_DATABASE_URL,
         "GEMINI_API_KEY": "test-gemini-key",
-        "GITHUB_PAT": "test-github-pat",
         "API_KEY_PEPPER": "test-pepper",
         "FIREBASE_PROJECT_ID": FIREBASE_PROJECT_ID,
         "GITHUB_APP_ID": "1",
@@ -217,6 +216,7 @@ def github(
         serialization.NoEncryption(),
     ).decode()
     monkeypatch.setattr(settings, "github_app_private_key", private_key)
+    monkeypatch.setattr(github_app, "_tokens", {})
 
     def open_client(token: str | None = None) -> httpx.AsyncClient:
         headers = {"Authorization": f"Bearer {token}"} if token else {}

@@ -1,7 +1,9 @@
 """A small stand-in for api.github.com and github.com's OAuth endpoint."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -15,6 +17,9 @@ class FakeGitHub:
 
     user_repositories: int | None = 3  # None: the user cannot see the installation
     app_repositories: int = 3
+    installed: bool = True
+    selected: set[str] = field(default_factory=lambda: {"auth-service"})
+    token_lifetime: timedelta = timedelta(hours=1)
     account: dict = field(
         default_factory=lambda: {"login": "acme", "type": "Organization"}
     )
@@ -36,7 +41,7 @@ class FakeGitHub:
             return httpx.Response(200, json={"total_count": self.user_repositories})
 
         if path == f"/app/installations/{INSTALLATION_ID}/access_tokens":
-            return httpx.Response(201, json={"token": "ghs_installation"})
+            return self._create_token(request)
 
         if path == "/installation/repositories":
             assert request.headers["Authorization"] == "Bearer ghs_installation"
@@ -53,3 +58,14 @@ class FakeGitHub:
                 },
             )
         return httpx.Response(404, json={"message": "Not Found"})
+
+    def _create_token(self, request: httpx.Request) -> httpx.Response:
+        if not self.installed:
+            return httpx.Response(404, json={"message": "Not Found"})
+        if not set(json.loads(request.content).get("repositories", [])) <= self.selected:
+            return httpx.Response(422, json={"message": "Not accessible"})
+        expires_at = datetime.now(timezone.utc) + self.token_lifetime
+        return httpx.Response(
+            201,
+            json={"token": "ghs_installation", "expires_at": expires_at.isoformat()},
+        )

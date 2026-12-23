@@ -144,7 +144,7 @@ async def analyze_logs_node(state: IncidentState) -> dict:
             logger.warning(f"No logs available for incident {incident_id}")
             return {
                 "log_findings": None,
-                "errors": state.get("errors", []) + [
+                "errors": [
                     "log_analysis: no raw logs available"
                 ],
             }
@@ -203,5 +203,5 @@ async def analyze_logs_node(state: IncidentState) -> dict:
         )
         return {
             "log_findings": None,
-            "errors": state.get("errors", []) + [f"log_analysis: {str(e)}"],
+            "errors": [f"log_analysis: {str(e)}"],
         }    

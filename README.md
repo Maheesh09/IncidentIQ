@@ -286,7 +286,7 @@ credentials are stored in Google Cloud Secret Manager -never in the database.
 
 ## Running locally
 
-**Prerequisites:** Python 3.11+, PostgreSQL, a Gemini API key, a GitHub personal access token.
+**Prerequisites:** Python 3.11+, PostgreSQL, a Gemini API key.
 
 ```bash
 git clone https://github.com/Maheesh09/IncidentIQ.git
@@ -309,7 +309,6 @@ Open http://localhost:8000/docs for interactive API documentation.
 |---|---|---|
 | `DATABASE_URL` | ✅ | `postgresql+asyncpg://user:pass@host/incidentiq` |
 | `GEMINI_API_KEY` | ✅ | Google AI Studio API key |
-| `GITHUB_PAT` | ✅ | Personal access token with `repo` scope |
 | `GITHUB_APP_*`, `GITHUB_STATE_SECRET` | -| Needed to connect GitHub (see [docs/github-app.md](docs/github-app.md)) |
 | `FRONTEND_BASE_URL` | -| Where the browser returns after GitHub (default `http://localhost:3000`) |
 | `PUBLIC_BASE_URL` | -| Public address of the API, used in the alert webhook URL |
@@ -363,6 +362,7 @@ IncidentIQ/
 │   └── management.py       Organisation, log source, webhook config
 ├── tools/
 │   ├── log_parser.py       Deterministic regex extraction
+│   ├── github_app.py       GitHub App tokens, one per customer
 │   ├── github_client.py    GitHub API with rate limit backoff
 │   └── connectors/         GCP, AWS, Datadog, manual
 ├── middleware/auth.py      API key authentication

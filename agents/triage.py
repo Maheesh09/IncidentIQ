@@ -210,5 +210,5 @@ async def triage_node(state: IncidentState) -> dict:
             "investigation_window": calculate_investigation_window(
                 reported_at=state["reported_at"],
             ),
-            "errors": state.get("errors", []) + [f"triage: {str(e)}"],
+            "errors": [f"triage: {str(e)}"],
         }

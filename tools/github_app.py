@@ -10,15 +10,16 @@ docs/github-app.md describes how the App is registered.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import jwt
 
 from config import settings
-from tools.github_client import GITHUB_API_BASE
+from tools.github_client import GITHUB_API_BASE, github_headers
 
 OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"  # nosec B105
 REQUEST_TIMEOUT_SECONDS = 15
@@ -28,6 +29,12 @@ REQUEST_TIMEOUT_SECONDS = 15
 JWT_LIFETIME_SECONDS = 540
 CLOCK_SKEW_SECONDS = 60
 
+# Stop reusing a token this long before it expires, so an analysis that just
+# started can still finish with it.
+TOKEN_RENEWAL_MARGIN = timedelta(minutes=5)
+
+READ_ONLY = {"contents": "read", "metadata": "read"}
+
 
 class GitHubAppError(Exception):
     """The App is not configured, or GitHub gave an unexpected answer."""
@@ -35,6 +42,23 @@ class GitHubAppError(Exception):
 
 class InvalidCodeError(GitHubAppError):
     """GitHub did not accept the one-time code. Codes expire after 10 minutes."""
+
+
+class InstallationNotFoundError(GitHubAppError):
+    """The customer uninstalled the App."""
+
+
+class RepositoryNotSelectedError(GitHubAppError):
+    """The installation exists, but does not include this repository."""
+
+
+@dataclass(frozen=True)
+class InstallationToken:
+    value: str
+    expires_at: datetime
+
+    def is_usable(self) -> bool:
+        return datetime.now(timezone.utc) < self.expires_at - TOKEN_RENEWAL_MARGIN
 
 
 @dataclass(frozen=True)
@@ -47,13 +71,9 @@ class Installation:
 
 
 def _open_client(token: str | None = None) -> httpx.AsyncClient:
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return httpx.AsyncClient(headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+    return httpx.AsyncClient(
+        headers=github_headers(token), timeout=REQUEST_TIMEOUT_SECONDS
+    )
 
 
 async def _request(
@@ -134,14 +154,52 @@ async def get_installation(installation_id: int) -> Installation:
     )
 
 
-async def create_installation_token(installation_id: int) -> str:
-    """Return a token for one customer's repositories, valid for an hour."""
+async def _create_installation_token(
+    installation_id: int, repository_name: str | None = None
+) -> InstallationToken:
+    """Create a token for one customer, limited to one repository if given."""
+    body: dict = {"permissions": READ_ONLY}
+    if repository_name:
+        body["repositories"] = [repository_name]
+
     response = await _request(
         "POST",
         f"{GITHUB_API_BASE}/app/installations/{installation_id}/access_tokens",
         _app_jwt(),
+        json=body,
     )
-    return _check(response, "create an installation token")["token"]
+    if response.status_code == 404:
+        raise InstallationNotFoundError(f"Installation {installation_id} is gone")
+    if response.status_code == 422:
+        raise RepositoryNotSelectedError(f"{repository_name} is not selected")
+
+    created = _check(response, "create an installation token")
+    return InstallationToken(
+        created["token"], datetime.fromisoformat(created["expires_at"])
+    )
+
+
+_tokens: dict[tuple[int, str], InstallationToken] = {}
+_tokens_lock = asyncio.Lock()
+
+
+async def get_repository_token(installation_id: int, repository_name: str) -> str:
+    """Return a read-only token for one repository, reused until it is nearly expired.
+
+    Raises:
+        InstallationNotFoundError: If the customer uninstalled the App.
+        RepositoryNotSelectedError: If the App may not read this repository.
+        GitHubAppError: For any other failure.
+    """
+    key = (installation_id, repository_name.lower())
+    async with _tokens_lock:
+        for expired in [key for key, token in _tokens.items() if not token.is_usable()]:
+            del _tokens[expired]
+        if key not in _tokens:
+            _tokens[key] = await _create_installation_token(
+                installation_id, repository_name
+            )
+        return _tokens[key].value
 
 
 async def user_can_read_all(user_token: str, installation_id: int) -> bool:
@@ -160,11 +218,11 @@ async def user_can_read_all(user_token: str, installation_id: int) -> bool:
         return False
     visible_to_user = _check(response, "list the user's repositories")["total_count"]
 
-    installation_token = await create_installation_token(installation_id)
+    installation_token = await _create_installation_token(installation_id)
     response = await _request(
         "GET",
         f"{GITHUB_API_BASE}/installation/repositories",
-        installation_token,
+        installation_token.value,
         params={"per_page": 1},
     )
     visible_to_app = _check(response, "list the App's repositories")["total_count"]

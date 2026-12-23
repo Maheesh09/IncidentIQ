@@ -17,9 +17,6 @@ class Settings(BaseSettings):
     # LLM
     gemini_api_key: str
 
-    # GitHub
-    github_pat: str
-
     # GitHub App (see docs/github-app.md)
     github_app_id: str | None = None
     github_app_slug: str | None = None

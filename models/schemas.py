@@ -126,6 +126,10 @@ class RCAReportResponse(BaseModel):
     prevention_note: str | None
     generated_at: str
     analysis_duration_seconds: int | None
+    notes: list[str] = Field(
+        default_factory=list,
+        description="Parts of the analysis that were skipped, and why",
+    )
 
 
 # POST /incidents/{id}/feedback

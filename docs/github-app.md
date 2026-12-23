@@ -132,3 +132,18 @@ Never use the production App's key on your own machine.
 
 Do the same for the client secret. After you change `github-state-secret`, only people who are
 connecting GitHub at that moment have to start again.
+
+---
+
+## 6. Remove the old shared token
+
+Before the App existed, one personal access token read every customer's repository. Once a version
+that uses the App is live and one analysis has shown deployments:
+
+```bash
+gcloud run services update "$SERVICE" --region "$REGION" --project "$PROD_PROJECT" \
+  --remove-env-vars GITHUB_PAT
+```
+
+If `GITHUB_PAT` comes from Secret Manager, use `--remove-secrets GITHUB_PAT` instead. Then revoke the
+token at <https://github.com/settings/tokens>. Removing the variable alone does not make it invalid.

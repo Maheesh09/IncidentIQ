@@ -240,5 +240,5 @@ async def synthesize_node(state: IncidentState) -> dict:
                 "evidence": [],
                 "reasoning": str(e),
             }],
-            "errors": state.get("errors", []) + [f"synthesis: {str(e)}"],
+            "errors": [f"synthesis: {str(e)}"],
         }        

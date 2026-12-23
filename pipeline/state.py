@@ -1,7 +1,8 @@
 # pipeline/state.py
 from __future__ import annotations
 
-from typing import TypedDict
+from operator import add
+from typing import Annotated, TypedDict
 
 
 class IncidentState(TypedDict):
@@ -37,5 +38,7 @@ class IncidentState(TypedDict):
     # --- Set by Report Agent ---
     final_report: dict | None
 
-    # --- Error tracking (any agent can append here) ---
-    errors: list[str]
+    # --- Error tracking ---
+    # Agents return only their own errors. LangGraph adds them to the list, which
+    # also works when two agents that run in parallel both fail.
+    errors: Annotated[list[str], add]

@@ -280,6 +280,7 @@ async def get_incident_report(
         prevention_note=report.prevention_note,
         generated_at=report.generated_at,
         analysis_duration_seconds=incident.analysis_duration_seconds,
+        notes=(report.raw_report or {}).get("notes", []),
     )
 
 @router.post(

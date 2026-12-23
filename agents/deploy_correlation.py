@@ -8,9 +8,11 @@ from langchain_core.messages import HumanMessage
 
 from config import settings
 from pipeline.state import IncidentState
+from tools.github_access import RepositoryAccessError, get_token_for
 from tools.github_client import (
     fetch_commits_in_window,
     calculate_time_to_first_error,
+    parse_repository,
     GitHubClientError,
     GitHubNotFoundError,
     GitHubRateLimitError,
@@ -181,18 +183,28 @@ async def correlate_deploys_node(state: IncidentState) -> dict:
             )
             return {
                 "deploy_findings": None,
-                "errors": state.get("errors", []) + [
+                "errors": [
                     "deploy_correlation: no investigation window available"
                 ],
             }
 
         # Step 1 — deterministic: fetch commits from GitHub
         try:
+            repository = parse_repository(state["github_repo_url"])
+        except ValueError as e:
+            return _skipped(str(e))
+
+        try:
+            token = await get_token_for(state.get("organisation_id"), repository)
             commits = await fetch_commits_in_window(
-                github_repo_url=state["github_repo_url"],
+                token=token,
+                repository=repository,
                 window_start=investigation_window["start"],
                 window_end=investigation_window["end"],
             )
+        except RepositoryAccessError as e:
+            logger.info(f"Deploy correlation skipped for {incident_id}: {e}")
+            return _skipped(str(e))
         except GitHubNotFoundError:
             logging.exception(
                 f"Repository not found for incident {incident_id}: "
@@ -200,7 +212,7 @@ async def correlate_deploys_node(state: IncidentState) -> dict:
             )
             return {
                 "deploy_findings": None,
-                "errors": state.get("errors", []) + [
+                "errors": [
                     f"deploy_correlation: repository not found — "
                     f"{state['github_repo_url']}"
                 ],
@@ -211,7 +223,7 @@ async def correlate_deploys_node(state: IncidentState) -> dict:
             )
             return {
                 "deploy_findings": None,
-                "errors": state.get("errors", []) + [
+                "errors": [
                     "deploy_correlation: GitHub rate limit exceeded"
                 ],
             }
@@ -221,7 +233,7 @@ async def correlate_deploys_node(state: IncidentState) -> dict:
             )
             return {
                 "deploy_findings": None,
-                "errors": state.get("errors", []) + [
+                "errors": [
                     f"deploy_correlation: GitHub error — {str(e)}"
                 ],
             }
@@ -280,7 +292,7 @@ async def correlate_deploys_node(state: IncidentState) -> dict:
         )
         return {
             "deploy_findings": None,
-            "errors": state.get("errors", []) + [
+            "errors": [
                 f"deploy_correlation: {str(e)}"
             ],
         }        
