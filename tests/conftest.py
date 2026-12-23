@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 from database import AsyncSessionLocal, Base, engine  # noqa: E402
 from main import app  # noqa: E402
 from models.incident import Organisation  # noqa: E402
-from tests.factories import create_api_key, create_org  # noqa: E402
+from tests.factories import bearer, create_api_key, create_org, create_user  # noqa: E402
 from utils import firebase_auth  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -153,3 +153,20 @@ def firebase_token(
         )
 
     return build
+
+
+@pytest.fixture
+async def owner(
+    db: AsyncSession, org: Organisation, firebase_token: Callable[..., str]
+) -> dict[str, str]:
+    """Authorization header of a signed-in owner of `org`."""
+    await create_user(db, org, uid="owner")
+    return bearer(firebase_token("owner"))
+
+
+@pytest.fixture
+def store_secret(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Replace the Secret Manager write used by the management endpoints."""
+    fake = AsyncMock(name="store_secret")
+    monkeypatch.setattr("routers.management.store_secret", fake)
+    return fake

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
-from models.incident import AgentRun, Feedback, Incident, LogSourceConfig, RCAReport
+from models.incident import AgentRun, Feedback, Incident, RCAReport
 from models.schemas import (
     FeedbackRequest,
     FeedbackResponse,
@@ -23,6 +23,7 @@ from models.schemas import (
     RCAReportResponse,
     HypothesisSchema,
 )
+from utils.log_sources import get_active_log_source
 
 logger = logging.getLogger(__name__)
 
@@ -89,13 +90,7 @@ async def create_incident(
     # Auto-trigger pipeline if org has a non-manual log source configured
     auto_triggered = False
     if organisation_id_str:
-        log_source_result = await db.execute(
-            select(LogSourceConfig).where(
-                LogSourceConfig.organisation_id == uuid.UUID(organisation_id_str),
-                LogSourceConfig.is_active == 1,
-            )
-        )
-        log_source = log_source_result.scalar_one_or_none()
+        log_source = await get_active_log_source(db, uuid.UUID(organisation_id_str))
 
         if log_source and log_source.source_type != "manual":
             incident.status = "processing"

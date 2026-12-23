@@ -13,7 +13,8 @@ from pipeline.graph import build_graph
 from pipeline.state import IncidentState
 from tools.connectors import get_connector
 from utils.secret_manager import retrieve_secret
-from models.incident import AgentRun, Incident, LogSourceConfig, RCAReport, WebhookConfig, NotificationConfig
+from models.incident import AgentRun, Incident, RCAReport, WebhookConfig, NotificationConfig
+from utils.log_sources import get_active_log_source
 from utils.webhook import deliver_webhook
 from utils.pagerduty import send_pagerduty_notification
 from utils.slack import send_slack_notification
@@ -329,13 +330,7 @@ async def _fetch_logs_for_incident(
         return raw_logs
 
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(LogSourceConfig).where(
-                LogSourceConfig.organisation_id == uuid.UUID(organisation_id),
-                LogSourceConfig.is_active == 1,
-            )
-        )
-        log_source = result.scalar_one_or_none()
+        log_source = await get_active_log_source(db, uuid.UUID(organisation_id))
 
     if not log_source or log_source.source_type == "manual":
         logging.info(
