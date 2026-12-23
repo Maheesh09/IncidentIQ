@@ -273,6 +273,19 @@ docker build -t incidentiq .
 docker run -p 8080:8080 --env-file .env incidentiq
 ```
 
+### Running tests
+
+The tests need a PostgreSQL database whose name ends in `_test`. They empty every table, so they
+refuse to run against anything else.
+
+```bash
+pip install -r requirements.lock -r requirements-dev.txt
+docker compose --profile test up -d postgres-test
+pytest
+```
+
+Set `TEST_DATABASE_URL` to use a different database. No test calls Gemini, Google or GitHub.
+
 ---
 
 ## Project structure
