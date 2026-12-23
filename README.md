@@ -202,6 +202,9 @@ The token is either an API key (`iqk_live_...`, for machines) or a Firebase ID t
 | `DELETE` | `/management/api-keys/{id}` | Revoke an API key · owner only |
 | `GET` | `/health` | Health check · **public** |
 
+Setup guides: [connect a GCP project](docs/gcp-setup.md) and
+[run the alert endpoint](docs/alert-ingest.md).
+
 ### Supported log sources
 
 | Type | Value | Notes |

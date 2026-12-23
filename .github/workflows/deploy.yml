@@ -12,6 +12,8 @@ env:
   SERVICE: incidentiq
   REGISTRY: us-central1-docker.pkg.dev
   IMAGE: us-central1-docker.pkg.dev/incidentiq-prod/incidentiq-repo/incidentiq
+  PUBLIC_BASE_URL: https://incidentiq-384221529062.us-central1.run.app
+  GLOBAL_MAX_ANALYSES_PER_HOUR: "100"
   RUNTIME_SERVICE_ACCOUNT: incidentiq-runtime@incidentiq-prod.iam.gserviceaccount.com
 
 jobs:
@@ -64,4 +66,5 @@ jobs:
             --region=${{ env.REGION }} \
             --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }} \
             --no-cpu-throttling \
+            --update-env-vars="PUBLIC_BASE_URL=${{ env.PUBLIC_BASE_URL }},GLOBAL_MAX_ANALYSES_PER_HOUR=${{ env.GLOBAL_MAX_ANALYSES_PER_HOUR }}" \
             --quiet
