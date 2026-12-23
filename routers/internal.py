@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from config import settings
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/internal/tasks", tags=["internal"])
 
 
 class RunAnalysisRequest(BaseModel):
-    incident_id: str = Field(..., max_length=30)
+    incident_id: str = Field(..., pattern=r"^INC-[0-9]{8}-[0-9A-F]{8}$")
     logs_object: str | None = None
 
 
@@ -29,13 +29,12 @@ class FailStuckResponse(BaseModel):
 @router.post(
     "/run-analysis",
     status_code=204,
-    response_model=None,
     responses={503: {"description": "The analysis failed, Cloud Tasks tries again"}},
 )
 async def run_queued_analysis(
     body: RunAnalysisRequest,
     retry_count: Annotated[int, Header(alias="X-CloudTasks-TaskRetryCount")] = 0,
-) -> None:
+) -> Response:
     """Run the analysis and answer when it is done.
 
     Cloud Tasks repeats the request for every answer that is not 2xx, so an
@@ -49,6 +48,7 @@ async def run_queued_analysis(
         )
     except RetryAnalysisError as exc:
         raise HTTPException(status_code=503, detail="Try again") from exc
+    return Response(status_code=204)
 
 
 @router.post("/fail-stuck", status_code=200)
