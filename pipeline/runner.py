@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import AsyncSessionLocal
 from pipeline.graph import build_graph
 from pipeline.state import IncidentState
-from tools.connectors import get_connector
+from tools.connectors import LogSourceAccessError, get_connector
 from utils.secret_manager import retrieve_secret
-from models.incident import AgentRun, Incident, RCAReport, WebhookConfig, NotificationConfig
+from models.incident import AgentRun, Incident, Organisation, RCAReport, WebhookConfig, NotificationConfig
 from utils.log_sources import get_active_log_source
 from utils.webhook import deliver_webhook
 from utils.pagerduty import send_pagerduty_notification
@@ -56,11 +56,16 @@ async def run_pipeline(
     logger.info(f"Pipeline starting for incident {incident_id}")
 
     # Fetch logs via connector if available
-    logs_to_analyse = await _fetch_logs_for_incident(
-        organisation_id=organisation_id,
-        raw_logs=raw_logs,
-        reported_at=reported_at,
-    )
+    try:
+        logs_to_analyse = await _fetch_logs_for_incident(
+            organisation_id=organisation_id,
+            raw_logs=raw_logs,
+            reported_at=reported_at,
+        )
+    except LogSourceAccessError as e:
+        logger.warning(f"Incident {incident_id} aborted — {e}")
+        await _mark_incident_failed(incident_id, str(e))
+        return
 
     # Refuse to analyse nothing. Without log content the agents still
     # produce a fluent report — inferred entirely from the description —
@@ -324,6 +329,10 @@ async def _fetch_logs_for_incident(
 
     Returns:
         Log content as a plain string ready for the pipeline.
+
+    Raises:
+        LogSourceAccessError: If the customer has to fix their log source and
+            no logs were uploaded to use instead.
     """
     if not organisation_id:
         logging.info("No organisation_id — using manual logs")
@@ -331,6 +340,7 @@ async def _fetch_logs_for_incident(
 
     async with AsyncSessionLocal() as db:
         log_source = await get_active_log_source(db, uuid.UUID(organisation_id))
+        organisation = await db.get(Organisation, uuid.UUID(organisation_id))
 
     if not log_source or log_source.source_type == "manual":
         logging.info(
@@ -338,9 +348,13 @@ async def _fetch_logs_for_incident(
         )
         return raw_logs
 
-    # Fetch credentials from Secret Manager
+    # Impersonation needs no stored credentials
     try:
-        credentials = await retrieve_secret(log_source.secret_name)
+        credentials = (
+            None
+            if log_source.auth_mode == "impersonation"
+            else await retrieve_secret(log_source.secret_name)
+        )
     except RuntimeError as e:
         logging.exception(
             f"Failed to retrieve credentials for org {organisation_id}: {e}"
@@ -366,12 +380,14 @@ async def _fetch_logs_for_incident(
             source_type=log_source.source_type,
             credentials=credentials,
             config_metadata=log_source.config_metadata,
+            auth_mode=log_source.auth_mode,
+            service_account_email=organisation.gcp_service_account_email,
+            target_project_id=log_source.target_project_id,
         )
 
-        service_name = (
-            log_source.config_metadata.get("service_name", "unknown")
-            if log_source.config_metadata
-            else "unknown"
+        # Only the GCP connector can search without a service name
+        service_name = (log_source.config_metadata or {}).get(
+            "service_name", None if log_source.source_type == "gcp" else "unknown"
         )
 
         fetched_logs = await connector.fetch_logs(
@@ -393,6 +409,11 @@ async def _fetch_logs_for_incident(
             f"— falling back to manual logs"
         )
         return raw_logs
+
+    except LogSourceAccessError:
+        if raw_logs:
+            return raw_logs
+        raise
 
     except Exception as e:
         logging.exception(
