@@ -29,7 +29,7 @@ async def run_pipeline(
     incident_id: str,
     description: str,
     raw_logs: str,
-    github_repo_url: str,
+    github_repo_url: str | None,
     reported_at: str,
     organisation_id: str | None = None,
 ) -> None:
@@ -43,7 +43,8 @@ async def run_pipeline(
         incident_id: The incident ID to analyse.
         description: Plain English incident description.
         raw_logs: Manually uploaded log content (used as fallback).
-        github_repo_url: GitHub repository URL.
+        github_repo_url: GitHub repository URL. Without one, deploy
+            correlation is skipped.
         reported_at: ISO format string of when the incident was reported.
         organisation_id: Organisation UUID string, or None for legacy runs.
 

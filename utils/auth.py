@@ -12,6 +12,19 @@ from config import settings
 API_KEY_PREFIX = "iqk_live_"
 API_KEY_LENGTH = 40
 
+# Ingest token format: iqi_live_<32 random chars>. The prefix differs from API
+# keys, so neither can be used in place of the other.
+INGEST_TOKEN_PREFIX = "iqi_live_"
+INGEST_TOKEN_LENGTH = 32
+
+DISPLAY_PREFIX_LENGTH = 12
+
+
+def _generate_secret(prefix: str, length: int) -> tuple[str, str, str]:
+    alphabet = string.ascii_letters + string.digits
+    raw = prefix + "".join(secrets.choice(alphabet) for _ in range(length))
+    return raw, hash_api_key(raw), raw[:DISPLAY_PREFIX_LENGTH]
+
 
 def generate_api_key() -> tuple[str, str, str]:
     """Generate a new API key with its hash and prefix.
@@ -25,14 +38,12 @@ def generate_api_key() -> tuple[str, str, str]:
         key_hash: SHA-256 hash stored in the database.
         key_prefix: First 12 chars for display in dashboard.
     """
-    alphabet = string.ascii_letters + string.digits
-    random_part = "".join(
-        secrets.choice(alphabet) for _ in range(API_KEY_LENGTH)
-    )
-    raw_key = f"{API_KEY_PREFIX}{random_part}"
-    key_hash = hash_api_key(raw_key)
-    key_prefix = raw_key[:12]
-    return raw_key, key_hash, key_prefix
+    return _generate_secret(API_KEY_PREFIX, API_KEY_LENGTH)
+
+
+def generate_ingest_token() -> tuple[str, str, str]:
+    """Generate an ingest token. Returns (raw_token, token_hash, token_prefix)."""
+    return _generate_secret(INGEST_TOKEN_PREFIX, INGEST_TOKEN_LENGTH)
 
 
 def hash_api_key(raw_key: str) -> str:

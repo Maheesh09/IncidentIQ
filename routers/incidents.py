@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
-from models.incident import AgentRun, Feedback, Incident, RCAReport
+from models.incident import AgentRun, Feedback, Incident, Organisation, RCAReport
 from models.schemas import (
     FeedbackRequest,
     FeedbackResponse,
@@ -66,54 +66,59 @@ async def create_incident(
     If org has a non-manual log source, pipeline starts immediately.
     The caller uses GET /incidents/{id} to poll for progress.
     """
-    # Pull organisation_id stamped by APIKeyMiddleware
-    organisation_id_str: str | None = getattr(http_request.state, "organisation_id", None)
+    # Stamped by AuthMiddleware, which rejects callers without an organisation
+    organisation_id_str: str = http_request.state.organisation_id
 
     # Generate a human-readable incident ID
     date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
     unique_suffix = str(uuid.uuid4())[:8].upper()
     incident_id = f"INC-{date_str}-{unique_suffix}"
 
+    if request.github_repo_url:
+        github_repo_url = str(request.github_repo_url)
+    else:
+        organisation = await db.get_one(Organisation, uuid.UUID(organisation_id_str))
+        github_repo_url = organisation.default_github_repo_url
+
     # Create the incident record — now with organisation_id stamped correctly
     incident = Incident(
         id=incident_id,
         description=request.description,
-        github_repo_url=str(request.github_repo_url),
+        github_repo_url=github_repo_url,
         reported_at=request.reported_at.isoformat(),
         status="pending",
         created_at=datetime.now(timezone.utc).isoformat(),
-        organisation_id=uuid.UUID(organisation_id_str) if organisation_id_str else None,
+        organisation_id=uuid.UUID(organisation_id_str),
     )
     db.add(incident)
     await db.flush()
 
     # Auto-trigger pipeline if org has a non-manual log source configured
     auto_triggered = False
-    if organisation_id_str:
-        log_source = await get_active_log_source(db, uuid.UUID(organisation_id_str))
+    log_source = await get_active_log_source(db, uuid.UUID(organisation_id_str))
 
-        if log_source and log_source.source_type != "manual":
-            incident.status = "processing"
-            incident.started_at = datetime.now(timezone.utc).isoformat()
-            await db.flush()
+    if log_source and log_source.source_type != "manual":
+        incident.status = "processing"
+        incident.started_at = datetime.now(timezone.utc).isoformat()
+        await db.flush()
 
-            # ORDERING INVARIANT: run_pipeline opens its own session and
-            # reads this incident by ID. That read only succeeds because
-            # FastAPI (>=0.106) runs the get_db dependency's commit BEFORE
-            # background tasks execute. Do not move the commit, and do not
-            # replace BackgroundTasks with an out-of-process queue without
-            # reading the note in run_pipeline's docstring first.
-            
-            background_tasks.add_task(
-                run_pipeline,
-                incident_id=incident_id,
-                description=request.description,
-                raw_logs="",
-                github_repo_url=str(request.github_repo_url),
-                reported_at=request.reported_at.isoformat(),
-                organisation_id=organisation_id_str,
-            )
-            auto_triggered = True
+        # ORDERING INVARIANT: run_pipeline opens its own session and
+        # reads this incident by ID. That read only succeeds because
+        # FastAPI (>=0.106) runs the get_db dependency's commit BEFORE
+        # background tasks execute. Do not move the commit, and do not
+        # replace BackgroundTasks with an out-of-process queue without
+        # reading the note in run_pipeline's docstring first.
+
+        background_tasks.add_task(
+            run_pipeline,
+            incident_id=incident_id,
+            description=request.description,
+            raw_logs="",
+            github_repo_url=github_repo_url,
+            reported_at=request.reported_at.isoformat(),
+            organisation_id=organisation_id_str,
+        )
+        auto_triggered = True
 
     logger.info(
         f"Incident {incident_id} created — "

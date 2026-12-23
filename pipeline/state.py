@@ -16,7 +16,7 @@ class IncidentState(TypedDict):
     organisation_id: str | None
     description: str
     raw_logs: str
-    github_repo_url: str
+    github_repo_url: str | None
     reported_at: str
 
     # --- Set by Triage Agent ---
