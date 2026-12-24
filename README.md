@@ -89,30 +89,50 @@ sequenceDiagram
 
 ## Quick start
 
-**1. Register and get an API key**
+**1. Sign in and create your organisation**
+
+Sign in with Firebase Authentication in the dashboard, then call the API with your
+Firebase ID token. Your email address must be verified.
 
 ```bash
-curl -X POST https://incidentiq-384221529062.us-central1.run.app/management/organisations \
+curl -X POST https://incidentiq-384221529062.us-central1.run.app/me/organisation \
+  -H "Authorization: Bearer <firebase_id_token>" \
   -H "Content-Type: application/json" \
-  -d '{"name": "Acme SRE Team", "admin_email": "sre@acme.com"}'
+  -d '{"name": "Acme SRE Team"}'
+```
+
+You become the owner of the new organisation.
+
+**2. Create an API key**
+
+```bash
+curl -X POST https://incidentiq-384221529062.us-central1.run.app/management/api-keys \
+  -H "Authorization: Bearer <firebase_id_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "CI pipeline"}'
 ```
 
 The API key is returned **once** and never stored in readable form. Save it.
+Machines use it for the `/incidents` endpoints.
 
-**2. Connect a log source** *(optional -you can upload logs manually instead)*
+**3. Connect a log source** *(optional -you can upload logs manually instead)*
 
 ```bash
 curl -X POST https://incidentiq-384221529062.us-central1.run.app/management/log-source \
-  -H "Authorization: Bearer iqk_live_..." \
+  -H "Authorization: Bearer <firebase_id_token>" \
   -H "Content-Type: application/json" \
   -d '{
     "source_type": "gcp_logging",
-    "credentials": {"project_id": "my-project", "service_account_key": "..."},
-    "config_metadata": {"service_name": "auth-service"}
+    "auth_mode": "impersonation",
+    "target_project_id": "my-project",
+    "log_filter": "severity>=ERROR"
   }'
 ```
 
-**3. Report an incident**
+No key is needed. First grant our service account read access, as described in
+[Connect a GCP project](docs/gcp-setup.md).
+
+**4. Report an incident**
 
 ```bash
 curl -X POST https://incidentiq-384221529062.us-central1.run.app/incidents \
@@ -128,7 +148,7 @@ curl -X POST https://incidentiq-384221529062.us-central1.run.app/incidents \
 With a log source configured, analysis starts immediately. Otherwise upload logs to
 `POST /incidents/{id}/logs` to trigger it.
 
-**4. Get the report**
+**5. Get the report**
 
 ```bash
 curl https://incidentiq-384221529062.us-central1.run.app/incidents/INC-20260718-A3F9C12B/report \
@@ -139,7 +159,21 @@ curl https://incidentiq-384221529062.us-central1.run.app/incidents/INC-20260718-
 
 ## API reference
 
-All endpoints require `Authorization: Bearer <api_key>` except where marked public.
+Every endpoint needs an `Authorization: Bearer <token>` header, except where marked public.
+The token is either an API key (`iqk_live_...`, for machines) or a Firebase ID token (for people).
+
+| Endpoints | API key | Firebase ID token |
+|---|---|---|
+| `/incidents` | ✅ | ✅ |
+| `/management` | - | ✅ |
+| `/me` | - | ✅ |
+
+### Account
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/me` | Current user and their organisation |
+| `POST` | `/me/organisation` | Create an organisation and become its owner |
 
 ### Incidents
 
@@ -155,18 +189,32 @@ All endpoints require `Authorization: Bearer <api_key>` except where marked publ
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `POST` | `/management/organisations` | Register an organisation · **public** |
-| `POST` | `/management/log-source` | Configure a log connector |
+| `GET` | `/management/gcp/connection-info` | Service account to grant access to, with ready commands · owner only |
+| `POST` | `/management/log-source/test` | Check that we can read a GCP project's logs · owner only |
+| `POST` | `/management/log-source` | Configure a log connector · owner only |
 | `POST` | `/management/webhook` | Configure RCA report delivery — see [verifying webhook signatures](docs/webhooks.md) |
+| `GET` | `/management/ingest` | Webhook URL and token status for Cloud Monitoring alerts |
+| `POST` | `/management/ingest/token/rotate` | Create a new alert token, shown once · owner only |
+| `GET` | `/management/github` | Connected GitHub accounts |
+| `POST` | `/management/github/install-url` | Start connecting GitHub · owner only |
+| `POST` | `/management/github/installations` | Finish connecting GitHub · owner only |
+| `DELETE` | `/management/github/installations/{id}` | Disconnect a GitHub account · owner only |
+| `PATCH` | `/management/organisation` | Set the default GitHub repository · owner only |
 | `GET` | `/management/organisations/me` | View current configuration |
+| `GET` | `/management/api-keys` | List the organisation's API keys |
+| `POST` | `/management/api-keys` | Create an API key · owner only |
+| `DELETE` | `/management/api-keys/{id}` | Revoke an API key · owner only |
 | `GET` | `/health` | Health check · **public** |
+
+Setup guides: [connect a GCP project](docs/gcp-setup.md) and
+[run the alert endpoint](docs/alert-ingest.md).
 
 ### Supported log sources
 
 | Type | Value | Notes |
 |---|---|---|
-| Google Cloud Logging | `gcp_logging` | Supports custom log filters |
-| AWS CloudWatch | `aws_cloudwatch` | Defaults to `/aws/ecs/{service}` log group |
+| Google Cloud Logging | `gcp_logging` | No key needed. Supports custom log filters |
+| AWS CloudWatch | `aws` | Defaults to `/aws/ecs/{service}` log group |
 | Datadog | `datadog` | Filters by service tag |
 | Manual upload | `manual` | No credentials required |
 
@@ -238,7 +286,7 @@ credentials are stored in Google Cloud Secret Manager -never in the database.
 
 ## Running locally
 
-**Prerequisites:** Python 3.11+, PostgreSQL, a Gemini API key, a GitHub personal access token.
+**Prerequisites:** Python 3.11+, PostgreSQL, a Gemini API key.
 
 ```bash
 git clone https://github.com/Maheesh09/IncidentIQ.git
@@ -261,10 +309,14 @@ Open http://localhost:8000/docs for interactive API documentation.
 |---|---|---|
 | `DATABASE_URL` | ✅ | `postgresql+asyncpg://user:pass@host/incidentiq` |
 | `GEMINI_API_KEY` | ✅ | Google AI Studio API key |
-| `GITHUB_PAT` | ✅ | Personal access token with `repo` scope |
+| `GITHUB_APP_*`, `GITHUB_STATE_SECRET` | -| Needed to connect GitHub (see [docs/github-app.md](docs/github-app.md)) |
+| `FRONTEND_BASE_URL` | -| Where the browser returns after GitHub (default `http://localhost:3000`) |
+| `PUBLIC_BASE_URL` | -| Public address of the API, used in the alert webhook URL |
 | `GCP_PROJECT_ID` | -| Required only for Secret Manager |
+| `TENANT_SA_PROJECT_ID` | -| GCP project for per-tenant service accounts (see [docs/infra.md](docs/infra.md)) |
 | `DEFAULT_LOOKBACK_MINUTES` | -| Investigation window size (default `30`) |
 | `MAX_LOG_SIZE_BYTES` | -| Upload limit (default `10485760`) |
+| `GLOBAL_MAX_ANALYSES_PER_HOUR` | -| Safety stop across all organisations (default `100`) |
 
 ### Docker
 
@@ -272,6 +324,19 @@ Open http://localhost:8000/docs for interactive API documentation.
 docker build -t incidentiq .
 docker run -p 8080:8080 --env-file .env incidentiq
 ```
+
+### Running tests
+
+The tests need a PostgreSQL database whose name ends in `_test`. They empty every table, so they
+refuse to run against anything else.
+
+```bash
+pip install -r requirements.lock -r requirements-dev.txt
+docker compose --profile test up -d postgres-test
+pytest
+```
+
+Set `TEST_DATABASE_URL` to use a different database. No test calls Gemini, Google or GitHub.
 
 ---
 
@@ -297,6 +362,7 @@ IncidentIQ/
 │   └── management.py       Organisation, log source, webhook config
 ├── tools/
 │   ├── log_parser.py       Deterministic regex extraction
+│   ├── github_app.py       GitHub App tokens, one per customer
 │   ├── github_client.py    GitHub API with rate limit backoff
 │   └── connectors/         GCP, AWS, Datadog, manual
 ├── middleware/auth.py      API key authentication

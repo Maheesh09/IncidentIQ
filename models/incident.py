@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from sqlalchemy import ARRAY, Integer, String, Text, ForeignKey, func, UniqueConstraint, CheckConstraint, DateTime
+from sqlalchemy import ARRAY, BigInteger, Boolean, Integer, String, Text, ForeignKey, Index, func, text, UniqueConstraint, CheckConstraint, DateTime
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
@@ -19,13 +19,17 @@ class Incident(Base):
 
     Represents a single production incident submitted for RCA analysis.
     Status transitions: pending -> processing -> completed | failed
+    An alert over an analysis limit is stored as skipped.
+
+    Alert-triggered incidents carry the alert's own id in external_incident_id,
+    which is unique per organisation so a repeated alert is stored once.
     """
 
     __tablename__ = "incidents"
 
     id: Mapped[str] = mapped_column(String(30), primary_key=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    github_repo_url: Mapped[str] = mapped_column(Text, nullable=False)
+    github_repo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     reported_at: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     severity: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -51,6 +55,26 @@ class Incident(Base):
         index=True,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    triggered_by: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="manual"
+    )
+    external_incident_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    alert_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "triggered_by IN ('manual', 'alert')", name="ck_incidents_triggered_by"
+        ),
+        # Postgres treats NULLs as different, so manual incidents never clash
+        Index(
+            "uq_incidents_org_external_id",
+            "organisation_id",
+            "external_incident_id",
+            unique=True,
+        ),
+    )
 
 class Organisation(Base):
     """ORM model for the organisations table.
@@ -73,6 +97,15 @@ class Organisation(Base):
     )
     created_at: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default=func.now()
+    )
+    # One account per tenant, shared by all of its log sources
+    gcp_service_account_email: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, unique=True
+    )
+    # Alerts name no repository, so their incidents use this one
+    default_github_repo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    monthly_analysis_limit: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="200"
     )
 
 class User(Base):
@@ -131,12 +164,56 @@ class APIKey(Base):
     )
     last_used_at: Mapped[str | None] = mapped_column(String(50), nullable=True)        
 
+class IngestToken(Base):
+    """Secret that lets a monitoring system report alerts for an organisation.
+
+    Stored as an HMAC, like API keys. Rotating a token sets is_active to false
+    and fills rotated_at; the old token keeps working for a grace period.
+    """
+
+    __tablename__ = "ingest_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    organisation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey(ORGANISATIONS_ID), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    token_prefix: Mapped[str] = mapped_column(String(12), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    rotated_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_used_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_ingest_tokens_one_active_per_org",
+            "organisation_id",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+    )
+
 class LogSourceConfig(Base):
     """ORM model for the log_source_configs table.
 
-    Stores how to fetch logs for each organisation.
-    Credentials are stored in Google Cloud Secret Manager —
-    only the secret name is stored here, never the credentials themselves.
+    Stores how to fetch logs for each organisation. An organisation may have
+    several sources; utils.log_sources decides which one an analysis uses.
+
+    auth_mode:
+        impersonation: we act as the tenant's service account in
+            target_project_id. No customer credential is stored.
+        key: the customer's credentials are in Secret Manager under
+            secret_name. Deprecated for GCP, use impersonation.
     """
 
     __tablename__ = "log_source_configs"
@@ -147,17 +224,59 @@ class LogSourceConfig(Base):
     organisation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(ORGANISATIONS_ID),
-        unique=True,
         nullable=False,
+        index=True,
     )
     source_type: Mapped[str] = mapped_column(String(30), nullable=False)
-    secret_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="key"
+    )
+    target_project_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    secret_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     config_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     is_active: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "auth_mode IN ('impersonation', 'key')",
+            name="ck_log_source_configs_auth_mode",
+        ),
+    )
+
+class GitHubInstallation(Base):
+    """A GitHub account whose repositories an organisation let us read.
+
+    installation_id is GitHub's own id. It is unique, so one installation
+    never serves two organisations.
+    """
+
+    __tablename__ = "github_installations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    organisation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey(ORGANISATIONS_ID), nullable=False, index=True
+    )
+    installation_id: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, unique=True
+    )
+    account_login: Mapped[str] = mapped_column(String(255), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    repository_selection: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    suspended_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 class WebhookConfig(Base):
     """ORM model for the webhook_configs table.
