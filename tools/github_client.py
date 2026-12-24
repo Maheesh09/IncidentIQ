@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TypedDict
 
@@ -14,11 +16,28 @@ logger = logging.getLogger(__name__)
 
 GITHUB_API_BASE = "https://api.github.com"
 
-HEADERS = {
-    "Authorization": f"Bearer {settings.github_pat}",
-    "Accept": "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-}
+_REPOSITORY_URL = re.compile(
+    r"https?://(?:www\.)?github\.com/(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+)/?"
+)
+
+
+@dataclass(frozen=True)
+class Repository:
+    owner: str
+    name: str
+
+    def __str__(self) -> str:
+        return f"{self.owner}/{self.name}"
+
+
+def github_headers(token: str | None = None) -> dict[str, str]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 class CommitInfo(TypedDict):
@@ -49,33 +68,32 @@ class GitHubNotFoundError(GitHubClientError):
     pass
 
 
-def _extract_repo_path(github_repo_url: str) -> str:
-    """Extract owner/repo path from a full GitHub URL.
+def parse_repository(github_repo_url: str) -> Repository:
+    """Read owner and name from a URL like https://github.com/org/repo.
 
-    Args:
-        github_repo_url: Full URL like https://github.com/org/repo
-
-    Returns:
-        Path string like 'org/repo'
+    The parts end up in API paths, so anything unusual is refused.
 
     Raises:
-        ValueError: If the URL is not a valid GitHub repository URL.
+        ValueError: If the URL is not a GitHub repository.
     """
-    parts = github_repo_url.rstrip("/").split("github.com/")
-    if len(parts) != 2 or not parts[1]:
-        raise ValueError(f"Invalid GitHub URL: {github_repo_url}")
-    return parts[1]
+    match = _REPOSITORY_URL.fullmatch(github_repo_url)
+    name = match["name"].removesuffix(".git") if match else ""
+    if name in ("", ".", ".."):
+        raise ValueError(f"Not a GitHub repository URL: {github_repo_url}")
+    return Repository(match["owner"], name)
 
 
 async def fetch_commits_in_window(
-    github_repo_url: str,
+    token: str,
+    repository: Repository,
     window_start: str,
     window_end: str,
 ) -> list[CommitInfo]:
     """Fetch all commits within the investigation window from GitHub.
 
     Args:
-        github_repo_url: Full GitHub repository URL.
+        token: Installation token that may read the repository.
+        repository: The repository to read.
         window_start: ISO format string for window start.
         window_end: ISO format string for window end.
 
@@ -87,8 +105,7 @@ async def fetch_commits_in_window(
         GitHubRateLimitError: If the API rate limit is exceeded.
         GitHubClientError: For any other GitHub API error.
     """
-    repo_path = _extract_repo_path(github_repo_url)
-    url = f"{GITHUB_API_BASE}/repos/{repo_path}/commits"
+    url = f"{GITHUB_API_BASE}/repos/{repository}/commits"
 
     params = {
         "since": window_start,
@@ -96,7 +113,7 @@ async def fetch_commits_in_window(
         "per_page": 50,
     }
 
-    async with httpx.AsyncClient(headers=HEADERS, timeout=30.0) as client:
+    async with httpx.AsyncClient(headers=github_headers(token), timeout=30.0) as client:
         try:
             response = await _request_with_backoff(
                 client=client,
@@ -112,7 +129,7 @@ async def fetch_commits_in_window(
                 short_sha = sha[:7]
 
                 changed_files, additions, deletions = await _fetch_commit_files(
-                    client, repo_path, sha
+                    client, repository, sha
                 )
                 risk_signals = _detect_risk_signals(changed_files)
 
@@ -129,7 +146,7 @@ async def fetch_commits_in_window(
                 ))
 
             logger.info(
-                f"Fetched {len(commits)} commits from {repo_path} "
+                f"Fetched {len(commits)} commits from {repository} "
                 f"between {window_start} and {window_end}"
             )
             return commits
@@ -139,26 +156,26 @@ async def fetch_commits_in_window(
             raise
         except httpx.TimeoutException:
             raise GitHubClientError(
-                f"GitHub API request timed out for {repo_path}"
+                f"GitHub API request timed out for {repository}"
             )
 
 
 async def _fetch_commit_files(
     client: httpx.AsyncClient,
-    repo_path: str,
+    repository: Repository,
     sha: str,
 ) -> tuple[list[str], int, int]:
     """Fetch the list of files changed in a specific commit.
 
     Args:
         client: An active httpx AsyncClient.
-        repo_path: Repository path like 'org/repo'.
+        repository: The repository the commit is in.
         sha: Full commit SHA.
 
     Returns:
         Tuple of (changed_file_paths, total_additions, total_deletions).
     """
-    url = f"{GITHUB_API_BASE}/repos/{repo_path}/commits/{sha}"
+    url = f"{GITHUB_API_BASE}/repos/{repository}/commits/{sha}"
     response = await client.get(url)
 
     if response.status_code != 200:

@@ -25,7 +25,10 @@ async def get_connector(
     source_type: str,
     credentials: dict | None = None,
     raw_logs: str | None = None,
-    config_metadata: dict | None = None
+    config_metadata: dict | None = None,
+    auth_mode: str = "key",
+    service_account_email: str | None = None,
+    target_project_id: str | None = None,
 ) -> BaseLogConnector:
     """Build and return the appropriate log connector.
 
@@ -35,10 +38,13 @@ async def get_connector(
     Args:
         source_type: One of 'gcp', 'aws', 'datadog', 'manual'.
         credentials: Credentials dict retrieved from Secret Manager.
-                    Required for gcp, aws, datadog.
+                    Required in key mode, unused in impersonation mode.
         raw_logs: Pre-loaded log content for manual uploads.
                  Required for manual.
         config_metadata: Optional configuration metadata for the connector.
+        auth_mode: 'impersonation' (gcp only) or 'key'.
+        service_account_email: The tenant's account, for impersonation.
+        target_project_id: The customer's project, for impersonation.
 
     Returns:
         An initialised connector ready to call fetch_logs on.
@@ -58,6 +64,16 @@ async def get_connector(
                 "raw_logs is required for manual connector"
             )
         connector = ManualLogConnector(raw_logs=raw_logs)
+
+    elif auth_mode == "impersonation":
+        if source_type != "gcp":
+            raise ValueError(f"{source_type} does not support impersonation")
+        connector = GCPLoggingConnector(
+            config_metadata=config_metadata,
+            auth_mode=auth_mode,
+            service_account_email=service_account_email,
+            target_project_id=target_project_id,
+        )
 
     else:
         if not credentials:
