@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from utils.log_sources import get_active_log_source
 from utils.secret_manager import store_secret
 
 from database import get_db
@@ -82,31 +83,39 @@ async def configure_log_source(
                 detail=f"Datadog credentials missing required fields: {missing}"
             )
 
-    # Store credentials in Secret Manager
-    # Compute the secret name up front — deterministic, derived from org ID.
-    # We need it for the DB row before we actually write the secret.
-    if body.source_type == "manual":
-        secret_name = MANUAL_SOURCE_SENTINEL
-    else:
-        secret_name = f"org-{organisation_id}-log-source"
-
     # Step 1: DB write FIRST (reversible)
+    # Saving the same type again replaces it. Rows from before several sources
+    # were allowed keep their secret name, so their old secret is updated.
     result = await db.execute(
-        select(LogSourceConfig).where(
-            LogSourceConfig.organisation_id == uuid.UUID(organisation_id)
+        select(LogSourceConfig)
+        .where(
+            LogSourceConfig.organisation_id == uuid.UUID(organisation_id),
+            LogSourceConfig.source_type == body.source_type,
+            LogSourceConfig.auth_mode == "key",
         )
+        .limit(1)
     )
     existing_config = result.scalar_one_or_none()
 
+    # The name is derived from the organisation and source type, so two
+    # sources never overwrite each other's credentials.
+    if body.source_type == "manual":
+        secret_name = MANUAL_SOURCE_SENTINEL
+    elif existing_config and existing_config.secret_name:
+        secret_name = existing_config.secret_name
+    else:
+        secret_name = f"org-{organisation_id}-log-source-{body.source_type}"
+
     if existing_config:
-        existing_config.source_type = body.source_type
         existing_config.secret_name = secret_name
         existing_config.config_metadata = body.config_metadata
+        existing_config.is_active = 1
         existing_config.updated_at = datetime.now(timezone.utc).isoformat()
     else:
         log_source = LogSourceConfig(
             organisation_id=uuid.UUID(organisation_id),
             source_type=body.source_type,
+            auth_mode="key",
             secret_name=secret_name,
             config_metadata=body.config_metadata,
             is_active=1,
@@ -135,6 +144,8 @@ async def configure_log_source(
     return LogSourceResponse(
         organisation_id=organisation_id,
         source_type=body.source_type,
+        auth_mode="key",
+        deprecated=body.source_type == "gcp",
         secret_name=secret_name,
         message=f"Log source '{body.source_type}' configured successfully",
     )
@@ -291,12 +302,7 @@ async def get_organisation_details(
     if organisation is None:
         raise HTTPException(status_code=404, detail="Organisation not found")
 
-    log_source_result = await db.execute(
-        select(LogSourceConfig).where(
-            LogSourceConfig.organisation_id == uuid.UUID(organisation_id)
-        )
-    )
-    log_source = log_source_result.scalar_one_or_none()
+    log_source = await get_active_log_source(db, uuid.UUID(organisation_id))
 
     webhook_result = await db.execute(
         select(WebhookConfig).where(

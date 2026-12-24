@@ -70,7 +70,12 @@ class LogSourceResponse(BaseModel):
 
     organisation_id: str
     source_type: str
-    secret_name: str
+    auth_mode: str
+    deprecated: bool = Field(
+        default=False,
+        description="True for GCP with a service account key: use impersonation",
+    )
+    secret_name: str | None
     message: str
 
 
