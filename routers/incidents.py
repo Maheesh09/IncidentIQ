@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
-from models.incident import AgentRun, Feedback, Incident, LogSourceConfig, RCAReport
+from models.incident import AgentRun, Feedback, Incident, RCAReport
 from models.schemas import (
     FeedbackRequest,
     FeedbackResponse,
@@ -23,10 +23,35 @@ from models.schemas import (
     RCAReportResponse,
     HypothesisSchema,
 )
+from utils.log_sources import get_active_log_source
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
+
+
+async def _get_own_incident(
+    db: AsyncSession, request: Request, incident_id: str
+) -> Incident:
+    """Return the incident if it belongs to the caller's organisation.
+
+    Another organisation's incident gets the same 404 as a missing one, so a
+    caller cannot learn that the id exists.
+    """
+    result = await db.execute(
+        select(Incident).where(
+            Incident.id == incident_id,
+            Incident.organisation_id == uuid.UUID(request.state.organisation_id),
+        )
+    )
+    incident = result.scalar_one_or_none()
+    if incident is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Incident {incident_id} not found",
+        )
+    return incident
+
 
 @router.post("/", status_code=202)
 async def create_incident(
@@ -65,13 +90,7 @@ async def create_incident(
     # Auto-trigger pipeline if org has a non-manual log source configured
     auto_triggered = False
     if organisation_id_str:
-        log_source_result = await db.execute(
-            select(LogSourceConfig).where(
-                LogSourceConfig.organisation_id == uuid.UUID(organisation_id_str),
-                LogSourceConfig.is_active == 1,
-            )
-        )
-        log_source = log_source_result.scalar_one_or_none()
+        log_source = await get_active_log_source(db, uuid.UUID(organisation_id_str))
 
         if log_source and log_source.source_type != "manual":
             incident.status = "processing"
@@ -124,6 +143,7 @@ async def create_incident(
 )
 async def upload_logs(
     incident_id: str,
+    http_request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
@@ -134,15 +154,7 @@ async def upload_logs(
     to 'processing', and triggers the LangGraph pipeline as a
     background task.
     """
-    # Verify the incident exists
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     if incident.status not in ("pending",):
         raise HTTPException(
@@ -199,6 +211,7 @@ async def upload_logs(
 )
 async def get_incident_status(
     incident_id: str,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> IncidentStatusResponse:
     """Poll the current analysis status of an incident.
@@ -206,15 +219,7 @@ async def get_incident_status(
     Returns pipeline progress including which agents have completed
     and which are still pending.
     """
-    # Fetch the incident
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     # Fetch all agent runs for this incident
     agent_result = await db.execute(
@@ -259,6 +264,7 @@ async def get_incident_status(
 )
 async def get_incident_report(
     incident_id: str,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> RCAReportResponse:
     """Retrieve the final RCA report for a completed incident.
@@ -266,15 +272,7 @@ async def get_incident_report(
     Only available when incident status is 'completed'.
     Returns 409 if analysis is still in progress.
     """
-    # Fetch the incident
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     if incident.status != "completed":
         raise HTTPException(
@@ -329,6 +327,7 @@ async def get_incident_report(
 async def submit_feedback(
     incident_id: str,
     request: FeedbackRequest,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> FeedbackResponse:
     """Submit SRE feedback on an RCA report.
@@ -336,15 +335,7 @@ async def submit_feedback(
     Confirms or rejects the hypothesis after the incident is resolved.
     Used in Phase 2 to calibrate synthesis agent prompts.
     """
-    # Fetch the incident
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     if incident.status != "completed":
         raise HTTPException(
@@ -374,6 +365,7 @@ async def submit_feedback(
     # Store feedback
     feedback = Feedback(
         incident_id=incident_id,
+        organisation_id=incident.organisation_id,
         hypothesis_rank=request.hypothesis_rank,
         verdict=request.verdict,
         actual_cause=request.actual_cause,
