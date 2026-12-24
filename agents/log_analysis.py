@@ -1,6 +1,7 @@
 # agents/log_analysis.py
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -144,7 +145,7 @@ async def analyze_logs_node(state: IncidentState) -> dict:
             logger.warning(f"No logs available for incident {incident_id}")
             return {
                 "log_findings": None,
-                "errors": state.get("errors", []) + [
+                "errors": [
                     "log_analysis: no raw logs available"
                 ],
             }
@@ -156,7 +157,9 @@ async def analyze_logs_node(state: IncidentState) -> dict:
             else None
         )
 
-        parser_result = parse_logs(
+        # A 10 MB file takes about a second, so parse it outside the event loop
+        parser_result = await asyncio.to_thread(
+            parse_logs,
             raw_logs=raw_logs,
             window_start=window_start,
         )
@@ -203,5 +206,5 @@ async def analyze_logs_node(state: IncidentState) -> dict:
         )
         return {
             "log_findings": None,
-            "errors": state.get("errors", []) + [f"log_analysis: {str(e)}"],
+            "errors": [f"log_analysis: {str(e)}"],
         }    

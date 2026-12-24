@@ -152,6 +152,12 @@ Guidelines:
         }
     
 
+def _notes(deploy_findings: dict | None) -> list[str]:
+    """What the reader should know about how complete this analysis is."""
+    reason = (deploy_findings or {}).get("skipped_reason")
+    return [f"Deployments were not checked: {reason}"] if reason else []
+
+
 async def generate_report_node(state: IncidentState) -> dict:
     """LangGraph node — format synthesis findings into the final RCA report.
 
@@ -215,6 +221,7 @@ async def generate_report_node(state: IncidentState) -> dict:
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "analysis_duration_seconds": analysis_duration_seconds,
             "errors_during_analysis": state.get("errors", []),
+            "notes": _notes(state.get("deploy_findings")),
         }
 
         logger.info(
@@ -243,5 +250,5 @@ async def generate_report_node(state: IncidentState) -> dict:
                     f"report: {str(e)}"
                 ],
             },
-            "errors": state.get("errors", []) + [f"report: {str(e)}"],
+            "errors": [f"report: {str(e)}"],
         }    
