@@ -1,6 +1,6 @@
 # .github/workflows/ci.yml
-# Fast checks on every pull request, so problems are caught before they
-# reach main and deploy. Pytest with a Postgres service is added in Step 8.
+# Checks on every pull request, so problems are caught before they reach
+# main and deploy.
 name: CI
 
 on:
@@ -54,7 +54,6 @@ jobs:
       # dummy values. Nothing connects to them.
       DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
       GEMINI_API_KEY: ci-dummy
-      GITHUB_PAT: ci-dummy
       API_KEY_PEPPER: ci-dummy
     steps:
       - name: Checkout code
@@ -85,6 +84,56 @@ jobs:
             echo "::error::Expected exactly one Alembic head, found $count. Merge the heads with 'alembic merge'."
             exit 1
           fi
+
+  tests:
+    name: Tests (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Reachable from this job only and thrown away with it.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: incidentiq_test
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes --only-binary :all: -r requirements.lock
+          pip install --require-hashes --only-binary :all: -r requirements-dev.txt
+
+      - name: Migrate an empty database
+        # "check" fails if a model changed without a migration.
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres@localhost:5434/incidentiq_test
+          GEMINI_API_KEY: ci-dummy
+          API_KEY_PEPPER: ci-dummy
+        run: |
+          alembic upgrade head
+          alembic check
+
+      - name: Run tests
+        run: |
+          pytest
 
   image:
     name: Docker build and scan
