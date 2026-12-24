@@ -1,32 +1,80 @@
 # models/management_schemas.py
 from __future__ import annotations
-import re
 
-from pydantic import BaseModel, HttpUrl, Field, field_validator
-from typing import Any
+import re
+from datetime import datetime
+
+from pydantic import BaseModel, HttpUrl, Field, field_validator, model_validator
+from typing import Annotated, Any, Literal, Self
 # POST /management/notifications
 VALID_NOTIFICATION_TYPES = {"slack", "pagerduty"}
 
+# https://cloud.google.com/resource-manager/docs/creating-managing-projects
+GcpProjectId = Annotated[
+    str,
+    Field(
+        pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$",
+        description="Google Cloud project ID",
+        examples=["acme-prod"],
+    ),
+]
+LogFilter = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=2000,
+        description="Cloud Logging filter that selects which logs to read",
+        examples=['resource.type="cloud_run_revision" severity>=ERROR'],
+    ),
+]
+
+
 # POST /management/log-source
 class LogSourceRequest(BaseModel):
-    """Request body for configuring a log source connector."""
+    """Request body for configuring a log source connector.
 
-    source_type: str = Field(
+    auth_mode "impersonation" (GCP only) needs target_project_id and never
+    takes credentials. auth_mode "key" needs credentials.
+    """
+
+    source_type: Literal["gcp", "aws", "datadog", "manual"] = Field(
         ...,
-        pattern="^(gcp|aws|datadog|manual)$",
-        description="Log source type",
-        examples=["gcp"]
+        description='Log source type. "gcp_logging" is accepted for "gcp".',
     )
-    credentials: dict = Field(
-        ...,
-        description="Credentials for the log source — stored in Secret Manager",
-        examples=[{"project_id": "my-gcp-project", "service_account_key": "..."}]
+    auth_mode: Literal["impersonation", "key"] = "key"
+    target_project_id: GcpProjectId | None = None
+    log_filter: LogFilter | None = None
+    credentials: dict | None = Field(
+        default=None,
+        description="Key mode only — stored in Secret Manager",
+        examples=[{"api_key": "...", "app_key": "..."}],
     )
     config_metadata: dict | None = Field(
         default=None,
-        description="Non-sensitive configuration like project IDs and log filters",
-        examples=[{"project_id": "my-gcp-project", "log_filter": "severity>=ERROR"}]
+        description="Non-sensitive configuration like the service name",
+        examples=[{"service_name": "auth-service"}],
     )
+
+    @field_validator("source_type", mode="before")
+    @classmethod
+    def accept_gcp_logging(cls, value: Any) -> Any:
+        return "gcp" if value == "gcp_logging" else value
+
+    @model_validator(mode="after")
+    def check_auth_mode(self) -> Self:
+        if self.auth_mode == "key":
+            if self.target_project_id is not None:
+                raise ValueError("target_project_id is only used with impersonation")
+            return self
+
+        if self.source_type != "gcp":
+            raise ValueError("impersonation is only available for gcp")
+        if self.target_project_id is None:
+            raise ValueError("impersonation needs target_project_id")
+        if self.credentials is not None:
+            raise ValueError("impersonation does not accept credentials")
+        return self
+
     @field_validator("config_metadata")
     @classmethod
     def validate_service_name(cls, value: dict | None) -> dict | None:
@@ -70,8 +118,52 @@ class LogSourceResponse(BaseModel):
 
     organisation_id: str
     source_type: str
-    secret_name: str
+    auth_mode: str
+    deprecated: bool = Field(
+        default=False,
+        description="True for GCP with a service account key: use impersonation",
+    )
+    target_project_id: str | None = None
+    secret_name: str | None
     message: str
+
+
+# GET /management/gcp/connection-info
+class GcpConnectionInfoResponse(BaseModel):
+    """What a customer needs to grant us read access to their logs."""
+
+    service_account_email: str
+    role: str
+    gcloud_command: str
+    terraform_snippet: str
+
+
+# POST /management/log-source/test
+class LogSourceTestRequest(BaseModel):
+    """Request body for testing access before saving a log source."""
+
+    target_project_id: GcpProjectId
+    log_filter: LogFilter | None = None
+
+
+class LogSourceTestResponse(BaseModel):
+    """Either ok with a sample count, or a code with a message and a fix."""
+
+    ok: bool
+    sample_count: int | None = None
+    code: (
+        Literal[
+            "permission_denied",
+            "project_not_found",
+            "api_disabled",
+            "sa_not_ready",
+            "timeout",
+            "invalid_filter",
+        ]
+        | None
+    ) = None
+    message: str | None = None
+    fix: str | None = None
 
 
 
@@ -149,14 +241,75 @@ class OrganisationDetailsResponse(BaseModel):
     name: str
     admin_email: str | None
     log_source_type: str | None
+    log_source_auth_mode: str | None = None
+    log_source_target_project_id: str | None = None
     webhook_configured: bool
     slack_configured: bool = False
-    slack_last_notified_at: str | None = None
+    slack_last_notified_at: datetime | None = None
     slack_last_status: str | None = None
     pagerduty_configured: bool = False
-    pagerduty_last_notified_at: str | None = None
+    pagerduty_last_notified_at: datetime | None = None
     pagerduty_last_status: str | None = None
-    created_at: str
+    default_github_repo_url: str | None = None
+    created_at: datetime
+
+
+# PATCH /management/organisation
+class UpdateOrganisationRequest(BaseModel):
+    """Fields that are left out stay unchanged. null clears the value."""
+
+    default_github_repo_url: (
+        Annotated[
+            str,
+            Field(
+                max_length=200,
+                pattern=r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
+                description="Repository for incidents that do not name one",
+                examples=["https://github.com/acme/checkout"],
+            ),
+        ]
+        | None
+    ) = None
+
+
+class OrganisationSettingsResponse(BaseModel):
+    """Organisation settings an owner can change."""
+
+    organisation_id: str
+    default_github_repo_url: str | None
+
+
+# /management/ingest
+class IngestSettingsResponse(BaseModel):
+    """Where Cloud Monitoring sends alerts, and the token's status."""
+
+    ingest_url: str
+    username: str
+    has_token: bool
+    token_prefix: str | None
+    created_at: datetime | None
+    last_used_at: datetime | None
+
+
+class RotateIngestTokenRequest(BaseModel):
+    """Optional request body for rotating the ingest token."""
+
+    revoke_previous: bool = Field(
+        default=False,
+        description="Stop the old token right away. Use it if the token leaked",
+    )
+
+
+class RotateIngestTokenResponse(BaseModel):
+    """The new token, shown exactly once."""
+
+    token: str
+    token_prefix: str
+    created_at: datetime
+    previous_token_valid_until: datetime | None
+    ingest_url: str
+    username: str
+    gcloud_command: str
 
 
 class NotificationRequest(BaseModel):
@@ -280,9 +433,9 @@ class NotificationStatusResponse(BaseModel):
 
     slack_configured: bool
     pagerduty_configured: bool
-    slack_last_notified_at: str | None = None
+    slack_last_notified_at: datetime | None = None
     slack_last_status: str | None = None
-    pagerduty_last_notified_at: str | None = None
+    pagerduty_last_notified_at: datetime | None = None
     pagerduty_last_status: str | None = None    
 
 # /me endpoints (Firebase users)
@@ -339,8 +492,8 @@ class APIKeySummary(BaseModel):
     id: str
     name: str
     key_prefix: str
-    created_at: str
-    last_used_at: str | None
+    created_at: datetime
+    last_used_at: datetime | None
     is_active: bool
 
 
