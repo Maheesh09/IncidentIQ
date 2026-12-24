@@ -14,7 +14,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,7 @@ from models.management_schemas import (
     MeUser,
 )
 from routers.deps import DbSession
+from utils.gcp_iam import provision_tenant_account
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,7 @@ async def get_me(request: Request, db: DbSession) -> MeResponse:
 async def create_my_organisation(
     request: Request,
     body: CreateOrganisationRequest,
+    background_tasks: BackgroundTasks,
     db: DbSession,
 ) -> MeResponse:
     """Create an organisation and make the caller its owner."""
@@ -152,5 +154,8 @@ async def create_my_organisation(
     logger.info(
         "User %s created organisation %s", user.firebase_uid, organisation.id
     )
+
+    # Runs after the commit, so a Google outage cannot undo the organisation.
+    background_tasks.add_task(provision_tenant_account, organisation.id)
 
     return await _build_response(request, db, user)
