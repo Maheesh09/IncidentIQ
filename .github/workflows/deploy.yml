@@ -6,12 +6,22 @@ on:
     branches:
       - main
 
+# Two migrations must never run at the same time
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: incidentiq-prod
   REGION: us-central1
   SERVICE: incidentiq
+  WORKER_SERVICE: incidentiq-worker
+  MIGRATION_JOB: incidentiq-migrate
   REGISTRY: us-central1-docker.pkg.dev
   IMAGE: us-central1-docker.pkg.dev/incidentiq-prod/incidentiq-repo/incidentiq
+  PUBLIC_BASE_URL: https://incidentiq-384221529062.us-central1.run.app
+  GLOBAL_MAX_ANALYSES_PER_HOUR: "100"
+  RUNTIME_SERVICE_ACCOUNT: incidentiq-runtime@incidentiq-prod.iam.gserviceaccount.com
 
 jobs:
   deploy:
@@ -52,10 +62,40 @@ jobs:
         run: |
           docker push ${{ env.IMAGE }}:${{ github.sha }}
 
+      - name: Migrate the database
+        # A failure stops the deploy, and the running version stays live.
+        # Set the repository variable once the job exists (docs/migrations.md).
+        if: vars.MIGRATE_ON_DEPLOY == 'true'
+        run: |
+          gcloud run jobs update ${{ env.MIGRATION_JOB }} \
+            --image=${{ env.IMAGE }}:${{ github.sha }} \
+            --region=${{ env.REGION }} \
+            --quiet
+          gcloud run jobs execute ${{ env.MIGRATION_JOB }} \
+            --region=${{ env.REGION }} \
+            --wait
+
+      - name: Deploy the analysis worker
+        # First the worker, so it understands every task the new API creates.
+        # Set the repository variable once docs/analysis-worker.md step 4 is done.
+        # The other settings of the service stay as they are.
+        if: vars.DEPLOY_WORKER == 'true'
+        run: |
+          gcloud run services update ${{ env.WORKER_SERVICE }} \
+            --image=${{ env.IMAGE }}:${{ github.sha }} \
+            --region=${{ env.REGION }} \
+            --quiet
+
       - name: Deploy to Cloud Run
+        # Analyses run after the HTTP response is sent. Without
+        # --no-cpu-throttling Cloud Run takes the CPU away at that point.
+        # Remove the flag once the Cloud Tasks worker runs them (issue 88).
         run: |
           gcloud run deploy ${{ env.SERVICE }} \
             --image=${{ env.IMAGE }}:${{ github.sha }} \
             --platform=managed \
             --region=${{ env.REGION }} \
+            --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }} \
+            --no-cpu-throttling \
+            --update-env-vars="PUBLIC_BASE_URL=${{ env.PUBLIC_BASE_URL }},GLOBAL_MAX_ANALYSES_PER_HOUR=${{ env.GLOBAL_MAX_ANALYSES_PER_HOUR }}" \
             --quiet

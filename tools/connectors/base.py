@@ -4,6 +4,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 
+class LogSourceAccessError(RuntimeError):
+    """The customer has to fix their setup. The message is shown to them."""
+
+
 class BaseLogConnector(ABC):
     """Abstract base class for all log source connectors.
 
@@ -15,14 +19,15 @@ class BaseLogConnector(ABC):
     @abstractmethod
     async def fetch_logs(
         self,
-        service_name: str,
+        service_name: str | None,
         window_start: str,
         window_end: str,
     ) -> str:
         """Fetch logs for a service within the investigation window.
 
         Args:
-            service_name: Name of the service to fetch logs for.
+            service_name: Name of the service to fetch logs for, or None if
+                         the log source has none configured.
             window_start: ISO format start of investigation window.
             window_end: ISO format end of investigation window.
 
