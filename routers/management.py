@@ -9,16 +9,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from utils.log_sources import get_active_log_source
 from utils.secret_manager import store_secret
 
 from database import get_db
-from models.incident import APIKey, LogSourceConfig, Organisation, WebhookConfig, NotificationConfig
+from models.incident import APIKey, Organisation, WebhookConfig, NotificationConfig
 from models.management_schemas import (
     APIKeySummary,
     CreateAPIKeyRequest,
     CreateAPIKeyResponse,
-    LogSourceRequest,
-    LogSourceResponse,
     NotificationRequest,
     NotificationResponse,
     OrganisationDetailsResponse,
@@ -31,113 +30,8 @@ from utils.auth import generate_api_key
 
 logger = logging.getLogger(__name__)
 
-MANUAL_SOURCE_SENTINEL = "manual-no-credentials" # nosec B105
-
 router = APIRouter(prefix="/management", tags=["management"])
 
-
-@router.post(
-    "/log-source",
-    status_code=200,
-    responses={400: {"description": "Credentials are missing required fields"}},
-)
-
-async def configure_log_source(
-    request: Request,
-    body: LogSourceRequest,
-    db: AsyncSession = Depends(get_db),
-) -> LogSourceResponse:
-    """Configure a log source connector for the organisation.
-
-    Credentials are stored in Google Cloud Secret Manager.
-    Only the secret name is stored in the database.
-    """
-    organisation_id = request.state.organisation_id
-
-    # Validate credentials structure based on source type
-    if body.source_type == "gcp":
-        required = {"project_id", "service_account_key"}
-        missing = required - set(body.credentials.keys())
-        if missing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"GCP credentials missing required fields: {missing}"
-            )
-
-    elif body.source_type == "aws":
-        required = {"access_key_id", "secret_access_key", "region"}
-        missing = required - set(body.credentials.keys())
-        if missing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"AWS credentials missing required fields: {missing}"
-            )
-
-    elif body.source_type == "datadog":
-        required = {"api_key", "app_key"}
-        missing = required - set(body.credentials.keys())
-        if missing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Datadog credentials missing required fields: {missing}"
-            )
-
-    # Store credentials in Secret Manager
-    # Compute the secret name up front — deterministic, derived from org ID.
-    # We need it for the DB row before we actually write the secret.
-    if body.source_type == "manual":
-        secret_name = MANUAL_SOURCE_SENTINEL
-    else:
-        secret_name = f"org-{organisation_id}-log-source"
-
-    # Step 1: DB write FIRST (reversible)
-    result = await db.execute(
-        select(LogSourceConfig).where(
-            LogSourceConfig.organisation_id == uuid.UUID(organisation_id)
-        )
-    )
-    existing_config = result.scalar_one_or_none()
-
-    if existing_config:
-        existing_config.source_type = body.source_type
-        existing_config.secret_name = secret_name
-        existing_config.config_metadata = body.config_metadata
-        existing_config.updated_at = datetime.now(timezone.utc).isoformat()
-    else:
-        log_source = LogSourceConfig(
-            organisation_id=uuid.UUID(organisation_id),
-            source_type=body.source_type,
-            secret_name=secret_name,
-            config_metadata=body.config_metadata,
-            is_active=1,
-            created_at=datetime.now(timezone.utc).isoformat(),
-        )
-        db.add(log_source)
-
-    # Force the SQL to the database now. This is the critical line —
-    # flush() emits the INSERT/UPDATE and raises on constraint violations
-    # immediately, instead of deferring them to commit time after we've
-    # already written the secret.
-    await db.flush()
-
-    # Step 2: Secret Manager write LAST (irreversible)
-    if body.source_type != "manual":
-        await store_secret(
-            secret_name=secret_name,
-            secret_value=body.credentials,
-        )
-
-    logger.info(
-        f"Log source configured for org {organisation_id}: "
-        f"{body.source_type}"
-    )
-
-    return LogSourceResponse(
-        organisation_id=organisation_id,
-        source_type=body.source_type,
-        secret_name=secret_name,
-        message=f"Log source '{body.source_type}' configured successfully",
-    )
 
 @router.post(
     "/webhook",
@@ -291,12 +185,7 @@ async def get_organisation_details(
     if organisation is None:
         raise HTTPException(status_code=404, detail="Organisation not found")
 
-    log_source_result = await db.execute(
-        select(LogSourceConfig).where(
-            LogSourceConfig.organisation_id == uuid.UUID(organisation_id)
-        )
-    )
-    log_source = log_source_result.scalar_one_or_none()
+    log_source = await get_active_log_source(db, uuid.UUID(organisation_id))
 
     webhook_result = await db.execute(
         select(WebhookConfig).where(
@@ -321,6 +210,10 @@ async def get_organisation_details(
         name=organisation.name,
         admin_email=organisation.admin_email,       # was missing before
         log_source_type=log_source.source_type if log_source else None,
+        log_source_auth_mode=log_source.auth_mode if log_source else None,
+        log_source_target_project_id=(
+            log_source.target_project_id if log_source else None
+        ),
         webhook_configured=webhook is not None and webhook.is_active == 1,
         slack_configured=slack is not None,
         slack_last_notified_at=slack.last_notified_at if slack else None,

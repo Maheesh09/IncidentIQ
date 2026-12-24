@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,28 +17,34 @@ MAX_FEEDBACK_EXAMPLES = 5
 
 async def fetch_calibration_context(
     db: AsyncSession,
+    organisation_id: str | None,
     incident_type: str | None,
     severity: str | None,
 ) -> str:
     """Fetch past SRE feedback to calibrate synthesis hypothesis ranking.
 
-    Queries the feedback table for rejected hypotheses on similar incidents
-    and formats them as context for the Synthesis Agent prompt.
+    Queries the organisation's own rejected hypotheses and formats them as
+    context for the Synthesis Agent prompt. Feedback is customer data, so it
+    is never shared between organisations.
 
     Args:
         db: Active database session.
+        organisation_id: Organisation whose feedback may be used.
         incident_type: Type of the current incident for filtering.
         severity: Severity of the current incident for filtering.
 
     Returns:
         Formatted string of past feedback examples, or empty string if none.
     """
+    if not organisation_id:
+        return ""
+
     try:
-        # Find past incidents of the same type that had rejected feedback
         result = await db.execute(
             select(Feedback, Incident)
             .join(Incident, Feedback.incident_id == Incident.id)
             .where(
+                Incident.organisation_id == uuid.UUID(organisation_id),
                 Feedback.verdict == "rejected",
                 Feedback.actual_cause.isnot(None),
             )
