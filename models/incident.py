@@ -74,6 +74,10 @@ class Organisation(Base):
     created_at: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default=func.now()
     )
+    # One account per tenant, shared by all of its log sources
+    gcp_service_account_email: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, unique=True
+    )
 
 class User(Base):
     """A Firebase-authenticated person, optionally linked to an organisation."""
@@ -134,9 +138,14 @@ class APIKey(Base):
 class LogSourceConfig(Base):
     """ORM model for the log_source_configs table.
 
-    Stores how to fetch logs for each organisation.
-    Credentials are stored in Google Cloud Secret Manager —
-    only the secret name is stored here, never the credentials themselves.
+    Stores how to fetch logs for each organisation. An organisation may have
+    several sources; utils.log_sources decides which one an analysis uses.
+
+    auth_mode:
+        impersonation: we act as the tenant's service account in
+            target_project_id. No customer credential is stored.
+        key: the customer's credentials are in Secret Manager under
+            secret_name. Deprecated for GCP, use impersonation.
     """
 
     __tablename__ = "log_source_configs"
@@ -147,17 +156,28 @@ class LogSourceConfig(Base):
     organisation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(ORGANISATIONS_ID),
-        unique=True,
         nullable=False,
+        index=True,
     )
     source_type: Mapped[str] = mapped_column(String(30), nullable=False)
-    secret_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="key"
+    )
+    target_project_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    secret_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     config_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     is_active: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[str] = mapped_column(
         String(50), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "auth_mode IN ('impersonation', 'key')",
+            name="ck_log_source_configs_auth_mode",
+        ),
+    )
 
 class WebhookConfig(Base):
     """ORM model for the webhook_configs table.
