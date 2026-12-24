@@ -139,6 +139,21 @@ Confidence guidelines:
             "reasoning": "",
         }
 
+def _skipped(reason: str) -> dict:
+    """Findings for a run without deploy data. Not an error, so no retry."""
+    return {
+        "deploy_findings": {
+            "commits_found": 0,
+            "commits": [],
+            "most_likely_commit_sha": None,
+            "correlation_confidence": 0.0,
+            "verdict": f"Deploy correlation skipped: {reason}",
+            "reasoning": "",
+            "skipped_reason": reason,
+        }
+    }
+
+
 async def correlate_deploys_node(state: IncidentState) -> dict:
     """LangGraph node — fetch deployments and correlate with incident.
 
@@ -153,6 +168,9 @@ async def correlate_deploys_node(state: IncidentState) -> dict:
     """
     incident_id = state["incident_id"]
     logger.info(f"Deploy correlation agent starting for incident {incident_id}")
+
+    if not state.get("github_repo_url"):
+        return _skipped("no GitHub repository configured")
 
     try:
         investigation_window = state.get("investigation_window")
