@@ -16,12 +16,6 @@ MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 2
 
 
-def _agent_errors(node_fn: Callable, result: dict) -> list[str]:
-    """Errors in a node's result that belong to that node's agent."""
-    agent_name = node_fn.__name__.replace("_node", "")
-    return [e for e in result.get("errors", []) if agent_name in e]
-
-
 async def _wait_before_retry(node_fn: Callable, state: IncidentState, attempt: int) -> None:
     logger.warning(
         f"Retrying {node_fn.__name__} for incident "
@@ -62,7 +56,7 @@ def with_retry(node_fn: Callable) -> Callable:
             try:
                 result = await node_fn(state)
                 last_result = result
-                agent_errors = _agent_errors(node_fn, result)
+                agent_errors = result.get("errors", [])
             except Exception as e:
                 last_exception = e
                 logger.exception(
@@ -71,7 +65,6 @@ def with_retry(node_fn: Callable) -> Callable:
                 )
                 continue
 
-            # If no error keys for this agent are present, consider it a success
             if not agent_errors:
                 return result
 
@@ -85,7 +78,7 @@ def with_retry(node_fn: Callable) -> Callable:
         # All attempts exhausted — return last result or error state
         if last_exception and not last_result:
             return {
-                "errors": state.get("errors", []) + [
+                "errors": [
                     f"{node_fn.__name__}: all {MAX_RETRIES + 1} attempts failed "
                     f"— {str(last_exception)}"
                 ]
