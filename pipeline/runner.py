@@ -5,15 +5,16 @@ import logging
 import asyncio
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import AsyncSessionLocal
 from pipeline.graph import build_graph
 from pipeline.state import IncidentState
-from tools.connectors import get_connector
+from tools.connectors import LogSourceAccessError, get_connector
 from utils.secret_manager import retrieve_secret
-from models.incident import AgentRun, Incident, LogSourceConfig, RCAReport, WebhookConfig, NotificationConfig
+from models.incident import AgentRun, Incident, Organisation, RCAReport, WebhookConfig, NotificationConfig
+from utils.log_sources import get_active_log_source
 from utils.webhook import deliver_webhook
 from utils.pagerduty import send_pagerduty_notification
 from utils.slack import send_slack_notification
@@ -28,38 +29,40 @@ async def run_pipeline(
     incident_id: str,
     description: str,
     raw_logs: str,
-    github_repo_url: str,
+    github_repo_url: str | None,
     reported_at: str,
     organisation_id: str | None = None,
+    affected_services: list[str] | None = None,
 ) -> None:
     """Execute the full LangGraph pipeline for an incident.
 
-    Runs as a FastAPI background task — not in the request/response cycle.
-    Fetches logs via connector if organisation has one configured.
-    Updates the incident status in the database when complete.
+    Fetches logs via connector if organisation has one configured and stores
+    the report. Call it through pipeline.jobs.run_analysis, which makes sure
+    that an incident is analysed once and handles what this function raises.
 
     Args:
         incident_id: The incident ID to analyse.
         description: Plain English incident description.
         raw_logs: Manually uploaded log content (used as fallback).
-        github_repo_url: GitHub repository URL.
+        github_repo_url: GitHub repository URL. Without one, deploy
+            correlation is skipped.
         reported_at: ISO format string of when the incident was reported.
         organisation_id: Organisation UUID string, or None for legacy runs.
-
-        Requires the incident row to be committed before this runs. Under
-        FastAPI BackgroundTasks this is guaranteed — the get_db dependency
-        commits before background tasks execute. An out-of-process queue
-        (Cloud Tasks) provides no such guarantee; see the transactional
-        outbox note below before migrating.
+        affected_services: Services already known from an alert, if any.
     """
     logger.info(f"Pipeline starting for incident {incident_id}")
 
     # Fetch logs via connector if available
-    logs_to_analyse = await _fetch_logs_for_incident(
-        organisation_id=organisation_id,
-        raw_logs=raw_logs,
-        reported_at=reported_at,
-    )
+    try:
+        logs_to_analyse = await _fetch_logs_for_incident(
+            organisation_id=organisation_id,
+            raw_logs=raw_logs,
+            reported_at=reported_at,
+        )
+    except LogSourceAccessError as e:
+        logger.warning(f"Incident {incident_id} aborted — {e}")
+        await _mark_incident_failed(incident_id, str(e))
+        return
 
     # Refuse to analyse nothing. Without log content the agents still
     # produce a fluent report — inferred entirely from the description —
@@ -77,61 +80,63 @@ async def run_pipeline(
         await _mark_incident_failed(incident_id, reason)
         return
 
+    initial_state: IncidentState = {
+        "incident_id": incident_id,
+        "organisation_id": organisation_id,
+        "description": description,
+        "raw_logs": logs_to_analyse,
+        "github_repo_url": github_repo_url,
+        "reported_at": reported_at,
+        "severity": None,
+        "affected_services": affected_services,
+        "investigation_window": None,
+        "incident_type": None,
+        "log_findings": None,
+        "deploy_findings": None,
+        "hypotheses": None,
+        "final_report": None,
+        "errors": [],
+    }
 
     async with AsyncSessionLocal() as db:
-        try:
-            initial_state: IncidentState = {
-                "incident_id": incident_id,
-                "description": description,
-                "raw_logs": logs_to_analyse,
-                "github_repo_url": github_repo_url,
-                "reported_at": reported_at,
-                "severity": None,
-                "affected_services": None,
-                "investigation_window": None,
-                "incident_type": None,
-                "log_findings": None,
-                "deploy_findings": None,
-                "hypotheses": None,
-                "final_report": None,
-                "errors": [],
-            }
-
-            # Record pipeline-level agent runs before invocation
-            agent_runs: dict[str, AgentRun] = {}
-            for agent_type in PIPELINE_AGENTS:
-                agent_runs[agent_type] = await _record_agent_start(
-                    db, incident_id, agent_type
-                )
-            await db.commit()
-
-            # Run the full pipeline
-            final_state = await pipeline.ainvoke(initial_state)
-
-            await _record_agent_results(db, agent_runs, final_state)
-            final_report = await _persist_results(db, incident_id, final_state)
-            await db.commit()
-
-            # Deliver webhook after committing the report
-            if final_report:
-                await _deliver_webhook_for_org(
-                    organisation_id=organisation_id,
-                    incident_id=incident_id,
-                    final_report=final_report,
-                )
-                await _deliver_notifications_for_org(
-                    organisation_id=organisation_id,
-                    incident_id=incident_id,
-                    final_report=final_report,
-                )
-
-            logging.info(
-                f"Pipeline completed successfully for incident {incident_id}"
+        # An earlier attempt may have left its records behind
+        await db.execute(delete(AgentRun).where(AgentRun.incident_id == incident_id))
+        agent_runs: dict[str, AgentRun] = {}
+        for agent_type in PIPELINE_AGENTS:
+            agent_runs[agent_type] = await _record_agent_start(
+                db, incident_id, agent_type, organisation_id
             )
+        await db.commit()
 
-        except Exception as e:
-            logging.exception(f"Pipeline failed for incident {incident_id}: {e}")
-            await _mark_failed_in_session(db, incident_id)
+        final_state = await pipeline.ainvoke(initial_state)
+
+        await _record_agent_results(db, agent_runs, final_state)
+        final_report = await _persist_results(db, incident_id, final_state)
+        await db.commit()
+
+    logger.info(f"Pipeline completed successfully for incident {incident_id}")
+    if final_report:
+        await _deliver_report(organisation_id, incident_id, final_report)
+
+
+async def _deliver_report(
+    organisation_id: str | None, incident_id: str, final_report: dict
+) -> None:
+    """Send the saved report out. A failed delivery never repeats the analysis."""
+    try:
+        await _deliver_webhook_for_org(
+            organisation_id=organisation_id,
+            incident_id=incident_id,
+            final_report=final_report,
+        )
+    except Exception:
+        logger.exception(f"Webhook delivery failed for incident {incident_id}")
+
+    await _deliver_notifications_for_org(
+        organisation_id=organisation_id,
+        incident_id=incident_id,
+        final_report=final_report,
+    )
 
 
 PIPELINE_AGENTS = (
@@ -195,58 +200,43 @@ async def _persist_results(
     Returns:
         The final report dict, or None if the pipeline produced none.
     """
+    result = await db.execute(
+        select(Incident).where(Incident.id == incident_id)
+    )
+    incident = result.scalar_one_or_none()
+
     final_report = final_state.get("final_report")
     if final_report:
         db.add(RCAReport(
             incident_id=incident_id,
+            organisation_id=incident.organisation_id if incident else None,
             summary=final_report.get("summary", ""),
             timeline=final_report.get("timeline", []),
             hypotheses=final_report.get("root_causes", []),
             prevention_note=final_report.get("prevention_note"),
             raw_report=final_report,
-            generated_at=datetime.now(timezone.utc).isoformat(),
+            generated_at=datetime.now(timezone.utc),
         ))
 
-    result = await db.execute(
-        select(Incident).where(Incident.id == incident_id)
-    )
-    incident = result.scalar_one_or_none()
     if incident:
         incident.status = "completed"
         incident.severity = final_state.get("severity")
         incident.incident_type = final_state.get("incident_type")
         incident.affected_services = final_state.get("affected_services")
         incident.investigation_window = final_state.get("investigation_window")
-        incident.completed_at = datetime.now(timezone.utc).isoformat()
-        incident.analysis_duration_seconds = (
-            final_report.get("analysis_duration_seconds")
-            if final_report
-            else None
-        )
+        incident.completed_at = datetime.now(timezone.utc)
+        if incident.started_at:
+            incident.analysis_duration_seconds = int(
+                (incident.completed_at - incident.started_at).total_seconds()
+            )
     return final_report
-
-
-async def _mark_failed_in_session(db: AsyncSession, incident_id: str) -> None:
-    """Best-effort: mark the incident failed using the pipeline's own session."""
-    try:
-        result = await db.execute(
-            select(Incident).where(Incident.id == incident_id)
-        )
-        incident = result.scalar_one_or_none()
-        if incident:
-            incident.status = "failed"
-            incident.completed_at = datetime.now(timezone.utc).isoformat()
-        await db.commit()
-    except Exception as db_error:
-        logging.exception(
-            f"Failed to mark incident {incident_id} as failed: {db_error}"
-        )
 
 
 async def _record_agent_start(
     db: AsyncSession,
     incident_id: str,
     agent_type: str,
+    organisation_id: str | None,
 ) -> AgentRun:
     """Create an AgentRun record when an agent begins execution.
 
@@ -254,15 +244,17 @@ async def _record_agent_start(
         db: Active database session.
         incident_id: The incident being analysed.
         agent_type: Name of the agent starting (e.g. 'triage').
+        organisation_id: Organisation that owns the incident, if any.
 
     Returns:
         The created AgentRun ORM object.
     """
     agent_run = AgentRun(
         incident_id=incident_id,
+        organisation_id=uuid.UUID(organisation_id) if organisation_id else None,
         agent_type=agent_type,
         status="running",
-        started_at=datetime.now(timezone.utc).isoformat(),
+        started_at=datetime.now(timezone.utc),
     )
     db.add(agent_run)
     await db.flush()
@@ -285,11 +277,9 @@ async def _record_agent_finish(
         findings: Structured output from the agent, if any.
         error_message: Error description if the agent failed.
     """
-    completed_at = datetime.now(timezone.utc).isoformat()
+    completed_at = datetime.now(timezone.utc)
 
-    started = datetime.fromisoformat(agent_run.started_at)
-    completed = datetime.fromisoformat(completed_at)
-    duration_ms = int((completed - started).total_seconds() * 1000)
+    duration_ms = int((completed_at - agent_run.started_at).total_seconds() * 1000)
 
     agent_run.status = status
     agent_run.findings = findings
@@ -317,19 +307,18 @@ async def _fetch_logs_for_incident(
 
     Returns:
         Log content as a plain string ready for the pipeline.
+
+    Raises:
+        LogSourceAccessError: If the customer has to fix their log source and
+            no logs were uploaded to use instead.
     """
     if not organisation_id:
         logging.info("No organisation_id — using manual logs")
         return raw_logs
 
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(LogSourceConfig).where(
-                LogSourceConfig.organisation_id == uuid.UUID(organisation_id),
-                LogSourceConfig.is_active == 1,
-            )
-        )
-        log_source = result.scalar_one_or_none()
+        log_source = await get_active_log_source(db, uuid.UUID(organisation_id))
+        organisation = await db.get(Organisation, uuid.UUID(organisation_id))
 
     if not log_source or log_source.source_type == "manual":
         logging.info(
@@ -337,9 +326,13 @@ async def _fetch_logs_for_incident(
         )
         return raw_logs
 
-    # Fetch credentials from Secret Manager
+    # Impersonation needs no stored credentials
     try:
-        credentials = await retrieve_secret(log_source.secret_name)
+        credentials = (
+            None
+            if log_source.auth_mode == "impersonation"
+            else await retrieve_secret(log_source.secret_name)
+        )
     except RuntimeError as e:
         logging.exception(
             f"Failed to retrieve credentials for org {organisation_id}: {e}"
@@ -365,12 +358,14 @@ async def _fetch_logs_for_incident(
             source_type=log_source.source_type,
             credentials=credentials,
             config_metadata=log_source.config_metadata,
+            auth_mode=log_source.auth_mode,
+            service_account_email=organisation.gcp_service_account_email,
+            target_project_id=log_source.target_project_id,
         )
 
-        service_name = (
-            log_source.config_metadata.get("service_name", "unknown")
-            if log_source.config_metadata
-            else "unknown"
+        # Only the GCP connector can search without a service name
+        service_name = (log_source.config_metadata or {}).get(
+            "service_name", None if log_source.source_type == "gcp" else "unknown"
         )
 
         fetched_logs = await connector.fetch_logs(
@@ -392,6 +387,11 @@ async def _fetch_logs_for_incident(
             f"— falling back to manual logs"
         )
         return raw_logs
+
+    except LogSourceAccessError:
+        if raw_logs:
+            return raw_logs
+        raise
 
     except Exception as e:
         logging.exception(
@@ -446,9 +446,7 @@ async def _deliver_webhook_for_org(
         )
 
         # Update delivery status in database
-        webhook_config.last_delivered_at = (
-            datetime.now(timezone.utc).isoformat()
-        )
+        webhook_config.last_delivered_at = datetime.now(timezone.utc)
         webhook_config.last_delivery_status = (
             "success" if success else "failed"
         )
@@ -483,7 +481,7 @@ async def _mark_incident_failed(incident_id: str, reason: str) -> None:
             if incident:
                 incident.status = "failed"
                 incident.error_message = reason
-                incident.completed_at = datetime.now(timezone.utc).isoformat()
+                incident.completed_at = datetime.now(timezone.utc)
                 await db.commit()
     except Exception as e:
         logging.exception(
@@ -562,7 +560,7 @@ async def _deliver_notifications_for_org(
             results = await asyncio.gather(*coros, return_exceptions=True)
 
             # Stamp each config row with delivery outcome
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(timezone.utc)
             for channel, outcome in zip(channel_names, results, strict=True):
                 config = configs[channel]
                 config.last_notified_at = now

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import httpx
@@ -129,10 +130,6 @@ async def send_pagerduty_notification(
 ) -> bool:
     """Trigger a PagerDuty alert with the RCA report summary.
 
-    Retrieves the routing key from Secret Manager, builds an Events API
-    v2 payload, and POSTs to PagerDuty. Always returns rather than
-    raising — delivery failure must not affect the incident record.
-
     Args:
         secret_name: Secret Manager reference for the PagerDuty routing key.
         incident_id: The incident identifier — used as the dedup_key.
@@ -143,54 +140,67 @@ async def send_pagerduty_notification(
     Returns:
         True if the alert was accepted, False on any failure.
     """
-    try:
-        credentials = await retrieve_secret(secret_name)
-        routing_key = credentials.get("routing_key")
-
-        if not routing_key:
-            logger.error(
-                f"PagerDuty secret {secret_name!r} has no routing_key"
-            )
-            return False
-
-        payload = _build_payload(
+    return await _post_event(
+        secret_name,
+        subject=f"incident {incident_id}",
+        build_payload=lambda routing_key: _build_payload(
             routing_key=routing_key,
             incident_id=incident_id,
             report=report,
             config_metadata=config_metadata,
-        )
+        ),
+    )
+
+
+async def send_pagerduty_warning(secret_name: str, summary: str, dedup_key: str) -> bool:
+    """Trigger a warning. PagerDuty merges events with the same dedup_key."""
+    return await _post_event(
+        secret_name,
+        subject="service message",
+        build_payload=lambda routing_key: {
+            "routing_key": routing_key,
+            "event_action": "trigger",
+            "dedup_key": dedup_key,
+            "payload": {
+                "summary": summary,
+                "severity": "warning",
+                "source": "IncidentIQ",
+            },
+        },
+    )
+
+
+async def _post_event(
+    secret_name: str, subject: str, build_payload: Callable[[str], dict]
+) -> bool:
+    """Look up the routing key and POST an event to PagerDuty.
+
+    Always returns rather than raising — delivery failure must not affect
+    the incident record.
+    """
+    try:
+        credentials = await retrieve_secret(secret_name)
+        routing_key = credentials.get("routing_key")
+        if not routing_key:
+            logger.error(f"PagerDuty secret {secret_name!r} has no routing_key")
+            return False
 
         async with httpx.AsyncClient(timeout=PAGERDUTY_TIMEOUT_SECONDS) as client:
             response = await client.post(
-                PAGERDUTY_EVENTS_URL,
-                json=payload,
+                PAGERDUTY_EVENTS_URL, json=build_payload(routing_key)
             )
 
-        # PagerDuty returns 202 Accepted on success with
-        # {"status": "success", "message": "Event processed", "dedup_key": "..."}
+        # PagerDuty answers 202 Accepted on success
         if response.status_code == 202:
-            logger.info(
-                f"PagerDuty alert triggered for incident {incident_id} "
-                f"(dedup_key: incidentiq-{incident_id})"
-            )
+            logger.info(f"PagerDuty alert triggered for {subject}")
             return True
 
-        # 429 = rate limited, 400 = bad payload, 500 = PagerDuty error
-        elif response.status_code in (400, 429, 500):
-            logger.error(
-                f"PagerDuty delivery failed for {incident_id}: "
-                f"HTTP {response.status_code} — {response.text!r}"
-            )
-            return False
-        
         logger.error(
-            f"PagerDuty delivery failed for {incident_id}: "
+            f"PagerDuty delivery failed for {subject}: "
             f"HTTP {response.status_code} — {response.text!r}"
         )
         return False
 
     except Exception as e:
-        logger.exception(
-            f"PagerDuty notification error for incident {incident_id}: {e}"
-        )
+        logger.exception(f"PagerDuty notification error for {subject}: {e}")
         return False
