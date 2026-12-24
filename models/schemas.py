@@ -16,9 +16,12 @@ class IncidentRequest(BaseModel):
         description="Plain English description of what is going wrong",
         examples=["Auth service returning 500s since 14:32"]
     )
-    github_repo_url: HttpUrl = Field(
-        ...,
-        description="Full GitHub repository URL to correlate deployments against",
+    github_repo_url: HttpUrl | None = Field(
+        default=None,
+        description=(
+            "Full GitHub repository URL to correlate deployments against. "
+            "Defaults to the organisation's repository"
+        ),
         examples=["https://github.com/org/repo"]
     )
     reported_at: datetime = Field(
@@ -96,7 +99,7 @@ class IncidentStatusResponse(BaseModel):
     current_agent: str | None
     agents_completed: list[str]
     agents_pending: list[str]
-    started_at: str | None
+    started_at: datetime | None
     elapsed_seconds: int | None
     error_message: str | None = None
 
@@ -121,8 +124,12 @@ class RCAReportResponse(BaseModel):
     root_causes: list[HypothesisSchema]
     immediate_fix: str | None
     prevention_note: str | None
-    generated_at: str
+    generated_at: datetime
     analysis_duration_seconds: int | None
+    notes: list[str] = Field(
+        default_factory=list,
+        description="Parts of the analysis that were skipped, and why",
+    )
 
 
 # POST /incidents/{id}/feedback
