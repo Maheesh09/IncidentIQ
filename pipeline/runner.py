@@ -13,7 +13,8 @@ from pipeline.graph import build_graph
 from pipeline.state import IncidentState
 from tools.connectors import get_connector
 from utils.secret_manager import retrieve_secret
-from models.incident import AgentRun, Incident, LogSourceConfig, RCAReport, WebhookConfig, NotificationConfig
+from models.incident import AgentRun, Incident, RCAReport, WebhookConfig, NotificationConfig
+from utils.log_sources import get_active_log_source
 from utils.webhook import deliver_webhook
 from utils.pagerduty import send_pagerduty_notification
 from utils.slack import send_slack_notification
@@ -82,6 +83,7 @@ async def run_pipeline(
         try:
             initial_state: IncidentState = {
                 "incident_id": incident_id,
+                "organisation_id": organisation_id,
                 "description": description,
                 "raw_logs": logs_to_analyse,
                 "github_repo_url": github_repo_url,
@@ -101,7 +103,7 @@ async def run_pipeline(
             agent_runs: dict[str, AgentRun] = {}
             for agent_type in PIPELINE_AGENTS:
                 agent_runs[agent_type] = await _record_agent_start(
-                    db, incident_id, agent_type
+                    db, incident_id, agent_type, organisation_id
                 )
             await db.commit()
 
@@ -195,10 +197,16 @@ async def _persist_results(
     Returns:
         The final report dict, or None if the pipeline produced none.
     """
+    result = await db.execute(
+        select(Incident).where(Incident.id == incident_id)
+    )
+    incident = result.scalar_one_or_none()
+
     final_report = final_state.get("final_report")
     if final_report:
         db.add(RCAReport(
             incident_id=incident_id,
+            organisation_id=incident.organisation_id if incident else None,
             summary=final_report.get("summary", ""),
             timeline=final_report.get("timeline", []),
             hypotheses=final_report.get("root_causes", []),
@@ -207,10 +215,6 @@ async def _persist_results(
             generated_at=datetime.now(timezone.utc).isoformat(),
         ))
 
-    result = await db.execute(
-        select(Incident).where(Incident.id == incident_id)
-    )
-    incident = result.scalar_one_or_none()
     if incident:
         incident.status = "completed"
         incident.severity = final_state.get("severity")
@@ -247,6 +251,7 @@ async def _record_agent_start(
     db: AsyncSession,
     incident_id: str,
     agent_type: str,
+    organisation_id: str | None,
 ) -> AgentRun:
     """Create an AgentRun record when an agent begins execution.
 
@@ -254,12 +259,14 @@ async def _record_agent_start(
         db: Active database session.
         incident_id: The incident being analysed.
         agent_type: Name of the agent starting (e.g. 'triage').
+        organisation_id: Organisation that owns the incident, if any.
 
     Returns:
         The created AgentRun ORM object.
     """
     agent_run = AgentRun(
         incident_id=incident_id,
+        organisation_id=uuid.UUID(organisation_id) if organisation_id else None,
         agent_type=agent_type,
         status="running",
         started_at=datetime.now(timezone.utc).isoformat(),
@@ -323,13 +330,7 @@ async def _fetch_logs_for_incident(
         return raw_logs
 
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(LogSourceConfig).where(
-                LogSourceConfig.organisation_id == uuid.UUID(organisation_id),
-                LogSourceConfig.is_active == 1,
-            )
-        )
-        log_source = result.scalar_one_or_none()
+        log_source = await get_active_log_source(db, uuid.UUID(organisation_id))
 
     if not log_source or log_source.source_type == "manual":
         logging.info(

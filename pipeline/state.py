@@ -13,6 +13,7 @@ class IncidentState(TypedDict):
 
     # --- Input fields (set before pipeline starts) ---
     incident_id: str
+    organisation_id: str | None
     description: str
     raw_logs: str
     github_repo_url: str

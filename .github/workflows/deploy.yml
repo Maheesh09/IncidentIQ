@@ -12,6 +12,7 @@ env:
   SERVICE: incidentiq
   REGISTRY: us-central1-docker.pkg.dev
   IMAGE: us-central1-docker.pkg.dev/incidentiq-prod/incidentiq-repo/incidentiq
+  RUNTIME_SERVICE_ACCOUNT: incidentiq-runtime@incidentiq-prod.iam.gserviceaccount.com
 
 jobs:
   deploy:
@@ -53,9 +54,14 @@ jobs:
           docker push ${{ env.IMAGE }}:${{ github.sha }}
 
       - name: Deploy to Cloud Run
+        # Analyses run after the HTTP response is sent. Without
+        # --no-cpu-throttling Cloud Run takes the CPU away at that point.
+        # Remove the flag once the Cloud Tasks worker runs them (issue 88).
         run: |
           gcloud run deploy ${{ env.SERVICE }} \
             --image=${{ env.IMAGE }}:${{ github.sha }} \
             --platform=managed \
             --region=${{ env.REGION }} \
+            --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }} \
+            --no-cpu-throttling \
             --quiet
