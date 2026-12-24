@@ -32,8 +32,16 @@ class Settings(BaseSettings):
     # Pipeline behaviour
     default_lookback_minutes: int = 30
     max_log_size_bytes: int = 10 * 1024 * 1024  # 10MB
+    # Safety stop across all organisations, see pipeline/quota.py
+    global_max_analyses_per_hour: int = 100
 
     firebase_project_id: str | None = None
+
+    # Where customers reach this API, used to build the alert webhook URL
+    public_base_url: str = "http://localhost:8080"
+
+    # GCP project that holds one service account per tenant (see docs/infra.md)
+    tenant_sa_project_id: str | None = None
 
     # High-risk file patterns for deploy correlation
     high_risk_file_patterns: list[str] = [

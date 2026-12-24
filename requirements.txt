@@ -30,7 +30,7 @@ python-dotenv==1.2.2
 # Google Cloud
 google-cloud-logging==3.11.3
 google-cloud-secret-manager==2.20.2
-google-auth==2.35.0
+google-auth[requests]==2.35.0
 
 # AWS
 boto3==1.35.36

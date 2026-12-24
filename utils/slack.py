@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import httpx
@@ -156,13 +157,8 @@ async def send_slack_notification(
     incident_id: str,
     report: dict,
     config_metadata: dict | None = None,
-
 ) -> bool:
     """Send an RCA report summary to a configured Slack channel.
-
-    Retrieves the webhook URL from Secret Manager, formats a Block Kit
-    message, and POSTs to Slack. Always returns rather than raising —
-    a Slack delivery failure must not mark the incident as failed.
 
     Args:
         secret_name: Secret Manager reference for the Slack webhook URL.
@@ -174,26 +170,52 @@ async def send_slack_notification(
     Returns:
         True if delivered successfully, False on any failure.
     """
+    return await _post_blocks(
+        secret_name,
+        subject=f"incident {incident_id}",
+        build_blocks=lambda: _build_blocks(incident_id, report),
+        config_metadata=config_metadata,
+    )
+
+
+async def send_slack_text(
+    secret_name: str, text: str, config_metadata: dict | None = None
+) -> bool:
+    """Send a plain message to a configured Slack channel."""
+    return await _post_blocks(
+        secret_name,
+        subject="service message",
+        build_blocks=lambda: [
+            {"type": "section", "text": {"type": "mrkdwn", "text": text}}
+        ],
+        config_metadata=config_metadata,
+    )
+
+
+async def _post_blocks(
+    secret_name: str,
+    subject: str,
+    build_blocks: Callable[[], list[dict]],
+    config_metadata: dict | None,
+) -> bool:
+    """Look up the webhook URL and POST a Block Kit message to it.
+
+    Always returns rather than raising — a Slack delivery failure must not
+    affect the incident.
+    """
     try:
         credentials = await retrieve_secret(secret_name)
         webhook_url = credentials.get("webhook_url")
         if not webhook_url:
-            logger.error(
-                f"Slack secret {secret_name!r} has no webhook_url key"
-            )
+            logger.error(f"Slack secret {secret_name!r} has no webhook_url key")
             return False
 
         is_safe, reason = await is_safe_outbound_url_async(webhook_url)
         if not is_safe:
-            logger.error(
-                f"Slack notification aborted for incident {incident_id} — "
-                f"unsafe URL: {reason}"
-            )
+            logger.error(f"Slack notification aborted for {subject} — unsafe URL: {reason}")
             return False
 
-        blocks = _build_blocks(incident_id, report)
-        payload: dict = {"blocks": blocks}
-
+        payload: dict = {"blocks": build_blocks()}
         channel = (config_metadata or {}).get("channel")
         if channel:
             payload["channel"] = channel
@@ -205,19 +227,15 @@ async def send_slack_notification(
         # error message on failure. It does not use HTTP error codes for
         # application-level errors.
         if response.status_code == 200 and response.text == "ok":
-            logger.info(
-                f"Slack notification sent for incident {incident_id}"
-            )
+            logger.info(f"Slack notification sent for {subject}")
             return True
 
         logger.error(
-            f"Slack delivery failed for {incident_id}: "
+            f"Slack delivery failed for {subject}: "
             f"HTTP {response.status_code} — {response.text!r}"
         )
         return False
 
     except Exception as e:
-        logger.exception(
-            f"Slack notification error for incident {incident_id}: {e}"
-        )
+        logger.exception(f"Slack notification error for {subject}: {e}")
         return False
