@@ -183,6 +183,11 @@ async def triage_node(state: IncidentState) -> dict:
             raw_logs=state["raw_logs"],
         )
 
+        # Services named by an alert are facts, the model's are a guess
+        affected_services = (
+            state.get("affected_services") or classification["affected_services"]
+        )
+
         logging.info(
             f"Triage complete for {incident_id} — "
             f"severity: {classification['severity']}, "
@@ -192,7 +197,7 @@ async def triage_node(state: IncidentState) -> dict:
         return {
             "severity": classification["severity"],
             "incident_type": classification["incident_type"],
-            "affected_services": classification["affected_services"],
+            "affected_services": affected_services,
             "investigation_window": investigation_window,
         }
 
@@ -201,7 +206,7 @@ async def triage_node(state: IncidentState) -> dict:
         return {
             "severity": "unknown",
             "incident_type": "unknown",
-            "affected_services": [],
+            "affected_services": state.get("affected_services") or [],
             "investigation_window": calculate_investigation_window(
                 reported_at=state["reported_at"],
             ),

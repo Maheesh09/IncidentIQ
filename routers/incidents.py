@@ -6,13 +6,13 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
-from pipeline.runner import run_pipeline
+from pipeline.launcher import new_incident_id, start_analysis, start_if_connected
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import get_db
-from models.incident import AgentRun, Feedback, Incident, LogSourceConfig, RCAReport
+from models.incident import AgentRun, Feedback, Incident, Organisation, RCAReport
 from models.schemas import (
     FeedbackRequest,
     FeedbackResponse,
@@ -28,7 +28,37 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
-@router.post("/", status_code=202)
+
+async def _get_own_incident(
+    db: AsyncSession, request: Request, incident_id: str
+) -> Incident:
+    """Return the incident if it belongs to the caller's organisation.
+
+    Another organisation's incident gets the same 404 as a missing one, so a
+    caller cannot learn that the id exists.
+    """
+    result = await db.execute(
+        select(Incident).where(
+            Incident.id == incident_id,
+            Incident.organisation_id == uuid.UUID(request.state.organisation_id),
+        )
+    )
+    incident = result.scalar_one_or_none()
+    if incident is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Incident {incident_id} not found",
+        )
+    return incident
+
+
+BUDGET_RESPONSES = {
+    429: {"description": "The monthly analysis limit is reached"},
+    503: {"description": "Too many analyses are running, try again later"},
+}
+
+
+@router.post("/", status_code=202, responses=BUDGET_RESPONSES)
 async def create_incident(
     request: IncidentRequest,
     background_tasks: BackgroundTasks,
@@ -41,60 +71,31 @@ async def create_incident(
     If org has a non-manual log source, pipeline starts immediately.
     The caller uses GET /incidents/{id} to poll for progress.
     """
-    # Pull organisation_id stamped by APIKeyMiddleware
-    organisation_id_str: str | None = getattr(http_request.state, "organisation_id", None)
+    # Stamped by AuthMiddleware, which rejects callers without an organisation
+    organisation_id_str: str = http_request.state.organisation_id
 
-    # Generate a human-readable incident ID
-    date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
-    unique_suffix = str(uuid.uuid4())[:8].upper()
-    incident_id = f"INC-{date_str}-{unique_suffix}"
+    incident_id = new_incident_id()
+
+    if request.github_repo_url:
+        github_repo_url = str(request.github_repo_url)
+    else:
+        organisation = await db.get_one(Organisation, uuid.UUID(organisation_id_str))
+        github_repo_url = organisation.default_github_repo_url
 
     # Create the incident record — now with organisation_id stamped correctly
     incident = Incident(
         id=incident_id,
         description=request.description,
-        github_repo_url=str(request.github_repo_url),
+        github_repo_url=github_repo_url,
         reported_at=request.reported_at.isoformat(),
         status="pending",
         created_at=datetime.now(timezone.utc).isoformat(),
-        organisation_id=uuid.UUID(organisation_id_str) if organisation_id_str else None,
+        organisation_id=uuid.UUID(organisation_id_str),
     )
     db.add(incident)
     await db.flush()
 
-    # Auto-trigger pipeline if org has a non-manual log source configured
-    auto_triggered = False
-    if organisation_id_str:
-        log_source_result = await db.execute(
-            select(LogSourceConfig).where(
-                LogSourceConfig.organisation_id == uuid.UUID(organisation_id_str),
-                LogSourceConfig.is_active == 1,
-            )
-        )
-        log_source = log_source_result.scalar_one_or_none()
-
-        if log_source and log_source.source_type != "manual":
-            incident.status = "processing"
-            incident.started_at = datetime.now(timezone.utc).isoformat()
-            await db.flush()
-
-            # ORDERING INVARIANT: run_pipeline opens its own session and
-            # reads this incident by ID. That read only succeeds because
-            # FastAPI (>=0.106) runs the get_db dependency's commit BEFORE
-            # background tasks execute. Do not move the commit, and do not
-            # replace BackgroundTasks with an out-of-process queue without
-            # reading the note in run_pipeline's docstring first.
-            
-            background_tasks.add_task(
-                run_pipeline,
-                incident_id=incident_id,
-                description=request.description,
-                raw_logs="",
-                github_repo_url=str(request.github_repo_url),
-                reported_at=request.reported_at.isoformat(),
-                organisation_id=organisation_id_str,
-            )
-            auto_triggered = True
+    auto_triggered = await start_if_connected(db, background_tasks, incident)
 
     logger.info(
         f"Incident {incident_id} created — "
@@ -117,6 +118,7 @@ async def create_incident(
     "/{incident_id}/logs",
     status_code=200,
     responses={
+        **BUDGET_RESPONSES,
         400: {"description": "Log file exceeds the maximum size"},
         404: {"description": "Incident not found"},
         409: {"description": "Logs were already uploaded for this incident"},
@@ -124,6 +126,7 @@ async def create_incident(
 )
 async def upload_logs(
     incident_id: str,
+    http_request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
@@ -134,15 +137,7 @@ async def upload_logs(
     to 'processing', and triggers the LangGraph pipeline as a
     background task.
     """
-    # Verify the incident exists
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     if incident.status not in ("pending",):
         raise HTTPException(
@@ -163,23 +158,7 @@ async def upload_logs(
     # Decode log content
     raw_logs = content.decode("utf-8", errors="replace")
 
-    # Update incident status and store started_at
-    incident.status = "processing"
-    incident.started_at = datetime.now(timezone.utc).isoformat()
-
-    # Flush so the status update is visible before pipeline starts
-    await db.flush()
-
-    # Trigger the pipeline as a background task
-    background_tasks.add_task(
-        run_pipeline,
-        incident_id=incident_id,
-        description=incident.description,
-        raw_logs=raw_logs,
-        github_repo_url=incident.github_repo_url,
-        reported_at=incident.reported_at,
-        organisation_id=str(incident.organisation_id) if incident.organisation_id else None,
-    )
+    await start_analysis(db, background_tasks, incident, raw_logs)
 
     logger.info(
         f"Logs uploaded for incident {incident_id} — "
@@ -199,6 +178,7 @@ async def upload_logs(
 )
 async def get_incident_status(
     incident_id: str,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> IncidentStatusResponse:
     """Poll the current analysis status of an incident.
@@ -206,15 +186,7 @@ async def get_incident_status(
     Returns pipeline progress including which agents have completed
     and which are still pending.
     """
-    # Fetch the incident
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     # Fetch all agent runs for this incident
     agent_result = await db.execute(
@@ -259,6 +231,7 @@ async def get_incident_status(
 )
 async def get_incident_report(
     incident_id: str,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> RCAReportResponse:
     """Retrieve the final RCA report for a completed incident.
@@ -266,15 +239,7 @@ async def get_incident_report(
     Only available when incident status is 'completed'.
     Returns 409 if analysis is still in progress.
     """
-    # Fetch the incident
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     if incident.status != "completed":
         raise HTTPException(
@@ -329,6 +294,7 @@ async def get_incident_report(
 async def submit_feedback(
     incident_id: str,
     request: FeedbackRequest,
+    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> FeedbackResponse:
     """Submit SRE feedback on an RCA report.
@@ -336,15 +302,7 @@ async def submit_feedback(
     Confirms or rejects the hypothesis after the incident is resolved.
     Used in Phase 2 to calibrate synthesis agent prompts.
     """
-    # Fetch the incident
-    result = await db.execute(select(Incident).where(Incident.id == incident_id))
-    incident = result.scalar_one_or_none()
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Incident {incident_id} not found"
-        )
+    incident = await _get_own_incident(db, http_request, incident_id)
 
     if incident.status != "completed":
         raise HTTPException(
@@ -374,6 +332,7 @@ async def submit_feedback(
     # Store feedback
     feedback = Feedback(
         incident_id=incident_id,
+        organisation_id=incident.organisation_id,
         hypothesis_rank=request.hypothesis_rank,
         verdict=request.verdict,
         actual_cause=request.actual_cause,

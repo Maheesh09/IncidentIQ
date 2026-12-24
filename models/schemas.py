@@ -16,9 +16,12 @@ class IncidentRequest(BaseModel):
         description="Plain English description of what is going wrong",
         examples=["Auth service returning 500s since 14:32"]
     )
-    github_repo_url: HttpUrl = Field(
-        ...,
-        description="Full GitHub repository URL to correlate deployments against",
+    github_repo_url: HttpUrl | None = Field(
+        default=None,
+        description=(
+            "Full GitHub repository URL to correlate deployments against. "
+            "Defaults to the organisation's repository"
+        ),
         examples=["https://github.com/org/repo"]
     )
     reported_at: datetime = Field(
