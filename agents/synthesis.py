@@ -205,6 +205,7 @@ async def synthesize_node(state: IncidentState) -> dict:
         async with AsyncSessionLocal() as db:
             calibration_context = await fetch_calibration_context(
                 db=db,
+                organisation_id=state.get("organisation_id"),
                 incident_type=state.get("incident_type"),
                 severity=state.get("severity"),
             )

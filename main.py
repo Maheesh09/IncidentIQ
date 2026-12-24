@@ -5,13 +5,18 @@ import logging
 from contextlib import asynccontextmanager
 from config import settings
 from prometheus_fastapi_instrumentator import Instrumentator
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from database import engine
 from middleware.auth import AuthMiddleware
-from routers import incidents, reports, management, me
+from pipeline.quota import BudgetExceededError, BudgetLimit
+from utils.log_redaction import redact_access_log
+from routers import incidents, ingest, ingest_settings, log_sources, management, me
 
 logger = logging.getLogger(__name__)
+
+redact_access_log()
 
 
 @asynccontextmanager
@@ -62,14 +67,23 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET","POST","PUT","DELETE","OPTIONS"],
+    allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
     allow_headers=["Authorization","Content-Type"],
     
 )
 app.include_router(incidents.router)
-app.include_router(reports.router)
+app.include_router(ingest.router)
 app.include_router(management.router)
+app.include_router(log_sources.router)
+app.include_router(ingest_settings.router)
 app.include_router(me.router)
+
+
+@app.exception_handler(BudgetExceededError)
+async def budget_exceeded(_request: Request, exc: BudgetExceededError) -> JSONResponse:
+    """Tell callers whether waiting helps (503) or their limit is used up (429)."""
+    status_code = 429 if exc.limit is BudgetLimit.MONTHLY else 503
+    return JSONResponse(status_code=status_code, content={"detail": exc.limit.value})
 
 
 @app.get("/health")
