@@ -263,6 +263,7 @@ Open http://localhost:8000/docs for interactive API documentation.
 | `GEMINI_API_KEY` | ✅ | Google AI Studio API key |
 | `GITHUB_PAT` | ✅ | Personal access token with `repo` scope |
 | `GCP_PROJECT_ID` | -| Required only for Secret Manager |
+| `TENANT_SA_PROJECT_ID` | -| GCP project for per-tenant service accounts (see [docs/infra.md](docs/infra.md)) |
 | `DEFAULT_LOOKBACK_MINUTES` | -| Investigation window size (default `30`) |
 | `MAX_LOG_SIZE_BYTES` | -| Upload limit (default `10485760`) |
 
@@ -272,6 +273,19 @@ Open http://localhost:8000/docs for interactive API documentation.
 docker build -t incidentiq .
 docker run -p 8080:8080 --env-file .env incidentiq
 ```
+
+### Running tests
+
+The tests need a PostgreSQL database whose name ends in `_test`. They empty every table, so they
+refuse to run against anything else.
+
+```bash
+pip install -r requirements.lock -r requirements-dev.txt
+docker compose --profile test up -d postgres-test
+pytest
+```
+
+Set `TEST_DATABASE_URL` to use a different database. No test calls Gemini, Google or GitHub.
 
 ---
 

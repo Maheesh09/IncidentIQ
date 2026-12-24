@@ -35,6 +35,9 @@ class Settings(BaseSettings):
 
     firebase_project_id: str | None = None
 
+    # GCP project that holds one service account per tenant (see docs/infra.md)
+    tenant_sa_project_id: str | None = None
+
     # High-risk file patterns for deploy correlation
     high_risk_file_patterns: list[str] = [
         ".yaml",

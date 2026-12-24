@@ -20,6 +20,25 @@ services:
       timeout: 5s
       retries: 5
 
+  # Throwaway database for pytest: docker compose --profile test up -d postgres-test
+  # No password, so it only listens on this machine. Data lives in memory.
+  postgres-test:
+    image: postgres:16
+    container_name: incidentiq-postgres-test
+    profiles: ["test"]
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: incidentiq_test
+    ports:
+      - "127.0.0.1:5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   app:
     build: .
     container_name: incidentiq-app
